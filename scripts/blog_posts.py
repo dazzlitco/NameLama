@@ -12,7 +12,12 @@
 #   date               "YYYY-MM-DD" published
 #   updated            "YYYY-MM-DD" last updated (optional, defaults to date)
 #   read_time          minutes (optional, auto-estimated from body if omitted)
-#   intro              hero lede paragraph (also used as index card excerpt)
+#   intro              hero lede. Plain text OR trusted HTML (<p>, <strong>,
+#                      <a href="../…"> internal links): HTML intros render as
+#                      markup in the lede; the index/related card excerpt is
+#                      always derived as stripped plain text (first paragraph,
+#                      truncated) by build_blog.excerpt() — never escaped raw
+#                      markup. (R-074; mixed formats caused visible tags.)
 #   sections           [(heading, html), ...] — html is trusted author markup:
 #                      <p>, <ul>/<ol>, <h3>, <blockquote>,
 #                      <div class="callout"><p>…</p></div>, <table> supported.

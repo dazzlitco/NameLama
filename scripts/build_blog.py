@@ -16,6 +16,30 @@ GA = """<!-- Google tag (gtag.js) -->
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>"""
 
 def esc(s): return html.escape(str(s), quote=True)
+
+def strip_tags(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(s)))).strip()
+
+def excerpt(post, limit=220):
+    """Plain-text card excerpt from intro (intro may be plain text or HTML):
+    first paragraph only, truncated at a sentence/word boundary."""
+    first = re.split(r"</p\s*>", str(post["intro"]), flags=re.I)[0]
+    text = strip_tags(first)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    dot = cut.rfind(". ")
+    if dot > limit * 0.5:
+        return cut[:dot + 1]
+    return cut.rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+def lede_html(post):
+    """Hero lede: render intro as HTML when it contains markup (preserving
+    internal links), escaped plain text otherwise. R-074."""
+    intro = str(post["intro"]).strip()
+    if re.search(r"<[a-z][^>]*>", intro, re.I):
+        return f'<div class="lede">{intro}</div>'
+    return f'<p class="lede">{esc(intro)}</p>'
 def cat_by_slug(s): return next(c for c in CATEGORIES if c["slug"] == s)
 def post_by_slug(s): return next(p for p in POSTS if p["slug"] == s)
 
@@ -71,7 +95,7 @@ def head(title, desc, url, schema, p, og_type="website"):
 <link rel="canonical" href="{url}"><meta property="og:type" content="{og_type}"><meta property="og:site_name" content="NameLama"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}"><meta property="og:url" content="{url}"><meta property="og:image" content="{BASE}/og-image?v=2"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{esc(title)}"><meta name="twitter:description" content="{esc(desc)}"><meta name="twitter:image" content="{BASE}/og-image?v=2">
 <script type="application/ld+json">{json.dumps(schema)}</script>
 {GA}
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="{p}styles.css?v=60"><link rel="stylesheet" href="{p}pages.css?v=60"><link rel="stylesheet" href="{p}blog.css?v=60"></head>
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="{p}styles.css?v=60"><link rel="stylesheet" href="{p}pages.css?v=60"><link rel="stylesheet" href="{p}blog.css?v=61"></head>
 <body>
 {header(p)}
 """
@@ -91,7 +115,7 @@ def read_time(post):
 def card(post, p):
     return (f'<a class="blog-card" data-cat="{esc(post["category"])}" href="{p}blog/{post["slug"]}.html">'
             f'<span class="blog-cat">{esc(post["category"])}</span>'
-            f'<h2>{esc(post["title"])}</h2><p>{esc(post["intro"])}</p>'
+            f'<h2>{esc(post["title"])}</h2><p>{esc(excerpt(post))}</p>'
             f'<span class="blog-meta">{fmt_date(post["date"])} · {read_time(post)} min read</span></a>')
 
 def cta_block(post, p):
@@ -238,7 +262,7 @@ def article_page(post):
   <p class="cat-crumb"><a href="{p}index.html">Home</a> · <a href="{p}blog.html">Blog</a> · {esc(post['category'])}</p>
   <span class="article-cat">{esc(post['category'])}</span>
   <h1>{esc(post['title'])}</h1>
-  <p class="lede">{esc(post['intro'])}</p>
+  {lede_html(post)}
   <p class="article-meta">{meta_line}</p>
 </div></section>
 <main class="article-body">

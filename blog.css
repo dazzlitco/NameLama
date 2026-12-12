@@ -22,6 +22,9 @@
 .article-hero .wrap{max-width:760px;margin:auto}
 .article-hero h1{font-size:42px;line-height:1.15}
 .article-hero .lede{font-size:19px;opacity:.9;max-width:none;margin:0;line-height:1.6}
+.article-hero .lede p{margin:0 0 12px}
+.article-hero .lede p:last-child{margin-bottom:0}
+.article-hero .lede a{color:#B5EA29;font-weight:600}
 .article-cat{display:inline-block;background:#B5EA29;color:#0A2019;font-weight:700;font-size:12.5px;letter-spacing:.07em;text-transform:uppercase;border-radius:999px;padding:5px 13px;margin-bottom:16px}
 .article-meta{margin-top:20px;font-size:14.5px;color:rgba(255,255,255,.82)}
 .article-meta b{color:#fff}
