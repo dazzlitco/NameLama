@@ -1,3 +1,6 @@
+## Latest: R-073 blog Phase 1 published (2026-12-12)
+- 10 articles live /blog/<slug> (Semrush US KD≤30 verified): clothing/restaurant/coffee-shop/bakery/cleaning/hair-salon/photography/salon/mexican-restaurant name ideas + how-to-check-if-a-business-name-is-taken. 72 examples/listicle, availability not claimed. Sitemap 148 URLs. Phase 2 list in R-073.
+
 ## Latest: R-072 blog infrastructure scaffold (2026-12-12)
 - /blog index live (filter chips, designed zero-article state, no placeholder posts), article template system ready: scripts/blog_posts.py (POSTS=[]) + scripts/build_blog.py -> blog/<slug>.html; shared scripts/site_meta.py writes sitemap/llms for both builders. Footer Blog link all 138 pages; header Blog on navlinks pages + homepage. Sitemap 138 URLs. Articles await Semrush KD research; publish = append POSTS dict + run build_blog.py + push.
 
