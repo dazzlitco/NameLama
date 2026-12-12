@@ -5,6 +5,8 @@ and llms.txt. Re-run after adding categories (Wave 2 = data-only)."""
 import html, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from categories import CATEGORIES
+from blog_posts import POSTS
+from site_meta import write_site_meta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "https://namelama.com"
@@ -12,7 +14,7 @@ GA = """<!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-F5JHV3Q32R"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>"""
 HEADER = """<header><div class="nav"><a class="logo" href="index.html" aria-label="NameLama home"><img class="logo-img" src="/brand/logo" alt="NameLama" width="660" height="123"></a>
-<nav class="navlinks"><a href="name-generators.html">Name Generators</a><a href="create-logo.html">Logo Maker</a><a href="domain-search.html">Domain Search</a></nav>
+<nav class="navlinks"><a href="name-generators.html">Name Generators</a><a href="blog.html">Blog</a><a href="create-logo.html">Logo Maker</a><a href="domain-search.html">Domain Search</a></nav>
 <a class="btn" href="app.html">Start naming →</a></div></header>"""
 FOOTER = """<footer>
   <div class="foot-grid">
@@ -30,6 +32,7 @@ FOOTER = """<footer>
       <a href="index.html#concepts">Brand concepts</a>
       <a href="index.html#styles">Naming styles</a>
       <a href="index.html#demo">Live demo</a>
+      <a href="blog.html">Blog &amp; Guides</a>
     </div>
     <div class="foot-col"><h4>Popular Generators</h4>
       <a href="coffee-shop-name-generator.html">Coffee Shop Name Generator</a>
@@ -192,31 +195,8 @@ def main():
         p = os.path.join(ROOT, f"{c['slug']}-name-generator.html")
         open(p, "w").write(category_page(c))
     open(os.path.join(ROOT, "name-generators.html"), "w").write(index_page())
-    # sitemap
-    urls = [("/", "1.0", "weekly"), ("/app", "0.9", "weekly"),
-            ("/name-generators", "0.9", "weekly"),
-            ("/create-logo", "0.8", "monthly"), ("/domain-search", "0.8", "monthly")]
-    urls += [(f"/{c['slug']}-name-generator", "0.8", "monthly") for c in CATEGORIES]
-    urls += [("/privacy", "0.3", "yearly"), ("/terms", "0.3", "yearly")]
-    sm = ['<?xml version="1.0" encoding="UTF-8"?>',
-          '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-    for u, pr, cf in urls:
-        sm += ["  <url>", f"    <loc>{BASE}{u}</loc>",
-               "    <lastmod>2026-12-10</lastmod>",
-               f"    <changefreq>{cf}</changefreq>",
-               f"    <priority>{pr}</priority>", "  </url>"]
-    sm.append("</urlset>")
-    open(os.path.join(ROOT, "sitemap.xml"), "w").write("\n".join(sm) + "\n")
-    # llms.txt: append category section (idempotent)
-    llms = open(os.path.join(ROOT, "llms.txt")).read()
-    marker = "\n## Name generators by category\n"
-    if marker in llms: llms = llms.split(marker)[0].rstrip() + "\n"
-    lines = [marker.strip(), ""]
-    lines.append(f"- [Name Generators by Category]({BASE}/name-generators): Index of category name generators, each with prefilled keywords, example names, naming tips and FAQs.")
-    for c in CATEGORIES:
-        lines.append(f"- [{c['title']} Name Generator]({BASE}/{c['slug']}-name-generator): Brandable {c['title'].lower()} names ranked by fit with live .com availability.")
-    open(os.path.join(ROOT, "llms.txt"), "w").write(llms.rstrip() + "\n\n" + "\n".join(lines) + "\n")
-    print(f"built {len(CATEGORIES)} category pages + index, sitemap {len(urls)} urls")
+    n = write_site_meta(CATEGORIES, POSTS)
+    print(f"built {len(CATEGORIES)} category pages + index, sitemap {n} urls")
 
 if __name__ == "__main__":
     main()

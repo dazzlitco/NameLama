@@ -8,6 +8,7 @@
 - [Business Name Generator](https://namelama.com/app): The full generator — guided steps, best-fit names first with .com availability highlighted, logo preview on every card, save favourites, and more-info details per name.
 - [Logo Maker](https://namelama.com/create-logo): Turn a name into a logo — 36 icons, 12 palettes, 10 typefaces, custom colours, and SVG, PNG and favicon downloads.
 - [Domain Search](https://namelama.com/domain-search): Check a name across domain extensions with live registry data, and discover similar available names.
+- [Blog](https://namelama.com/blog): Naming guides, name ideas, branding, and domain & trademark explainers.
 - [Privacy Policy](https://namelama.com/privacy): How NameLama handles data — no accounts, no selling data, saved names stay in the browser.
 - [Terms of Service](https://namelama.com/terms): The terms for using NameLama and what availability data means.
 
@@ -18,6 +19,10 @@
 - Domain availability is checked live against public registry data (RDAP); it is a snapshot at check time, not a guarantee of registrability.
 - Each name's more-info panel includes domain variants and extensions, trademark first-check links to public registers (US, UK, CA, AU, EU), and a handoff to the logo maker. Trademark screening is a first check only, not legal clearance.
 - Free to use, no account or sign-up; saved names and logo designs are stored locally in the browser.
+
+## Blog
+
+- [NameLama Blog](https://namelama.com/blog): Naming guides, name ideas, branding, and domain & trademark explainers from the NameLama team.
 
 ## Name generators by category
 
