@@ -512,6 +512,11 @@ function angleFor(styleKey, i) {
   if (styleKey === "compound") return COMPOUND_ANGLES[i % COMPOUND_ANGLES.length];
   return ANGLES[i % ANGLES.length];
 }
+const SATURATED_ANGLES = [
+  "Angle for this batch: unexpected real-word pairings ONLY — every name is two concrete real English words fused (9-13 letters), first word from nature/objects/places, second word a brief cue. No invented roots, no tech vocabulary (no task/work/flow/plan/sync/cloud/data/app/soft), no Latin endings.",
+  "Angle for this batch: distinctive coinages ONLY — unusual morpheme blends 8-12 letters with uncommon letter combinations, rooted in the brief's customer outcome. Banned roots: task, work, flow, plan, sync, clear, smart, pro, hub. Banned endings: -ent, -ence, -ari, -ory, -lith, -lyt, -ify, -vox, -vix, -ora, -a.",
+  "Angle for this batch: metaphor compounds — a vivid outside-tech metaphor fused with one brief cue word, 9-13 letters. If another SaaS could plausibly already use it, discard it.",
+];
 export async function onRequestPost({ request, env }) {
   const t0 = Date.now();
   try {
@@ -560,7 +565,7 @@ export async function onRequestPost({ request, env }) {
       b.description ? `Business: ${b.description}` : "",
       `Style: ${style}.`,
       randomness,
-      angleFor(b.style, i + batchIndex),
+      SATURATED_RE.test(keywords + " " + (b.description || "")) && b.style !== "phrase" ? SATURATED_ANGLES[(i + batchIndex) % SATURATED_ANGLES.length] : angleFor(b.style, i + batchIndex),
       b.maxLength ? `Each name must be at most ${b.maxLength} letters (excluding spaces).` : "Prefer names of 5-10 letters.",
       excl.length ? `Never use these words, prefixes or suffixes: ${excl.join(", ")}.` : "",
       likedArr.length ? `The user liked these names — generate more in a similar spirit, but not copies: ${likedArr.slice(0, 24).join(", ")}.` : "",
@@ -648,7 +653,8 @@ export async function onRequestPost({ request, env }) {
       c._soup = soupPenalty(c._clean, words);
       c._trunc = truncatedPenalty(c._clean);
       c._qualityPenalty = c._soup + c._trunc + (c._risk ? 60 : 0)
-        + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero)$/.test(c._clean) ? 18 : 0); // latin-SaaS trap, usually taken (R-076/R-077)
+        + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero|ent|ence|ari|ory|lith|lyt|vire|exe)$/.test(c._clean) ? 18 : 0) // latin-SaaS trap, usually taken (R-076/R-077)
+        + (SATURATED_RE.test(words.join(" ")) && /^(task|work|flow|plan|sync|clear|smart|stream|opti|celer|effi)/.test(c._clean) ? 14 : 0); // overused tech roots (R-077)
       c._root = rootKey(c._clean, words);
       c._tail = tailKey(c._clean);
     });
