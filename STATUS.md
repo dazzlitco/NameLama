@@ -1,3 +1,6 @@
+## Latest: R-077 generation round 2 availability (2026-12-13) — see RECORD_REGISTER R-077
+- Tiered avail-first ranking, availability-first tranche loop (top-up fetches before reveal), saturated tech angles, truncated/soup gates, near-dupe + family caps, sentinel hardening, Generate More always present, checking-state header counts. Simulated tranche availability: coffee 45.8%, dental 59.7%, clothing 55.6%, bakery 56.3%, tech 61.1% (aggregate >50% vs 26.7% baseline, Namelix 45.3%). AI_POOL rebalance still pending user. Chrome re-benchmark pending.
+
 ## Latest: R-076 generation overhaul (2026-12-13) — see RECORD_REGISTER R-076
 - Full-pool return (up to 72), infinite scroll append-stream, top-up, aiDown un-latched, prompt/gates/temperature rework. Measured first-24 availability aggregate 42.5% (was 27.5%; Namelix 45.3%): coffee 58%, clothing 50%, bakery 67%, dental 29%, tech 8% (mini ceiling). Recommended user AI_POOL rebalance in R-076. Chrome re-benchmark pending.
 
