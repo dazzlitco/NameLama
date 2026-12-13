@@ -373,7 +373,7 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify"];
+const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less"];
 const SOUP_NATURAL = new Set([
   "sahara", "mascara", "camera", "nova", "supernova", "casanova",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
@@ -487,7 +487,7 @@ function notePattern(c, counts) {
 // strong available names (Zenmolar) buried below taken ones. +12 surfaces
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
-const AVAIL_BONUS = { avail: 14, unknown: 5, taken: 0 }; // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
+const AVAIL_BONUS = { avail: 22, unknown: 6, taken: 0 }; // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
 function baseScore(c) { return c._fit - c._qualityPenalty; }
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 // Tiered ranking (R-077): clean available names dominate the first
@@ -497,7 +497,10 @@ function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 function rankTier(c) {
   if (c._risk || c._soup || c._trunc) return 3;
   if (c._fit < 5) return 2; // irrelevant names never lead, available or not
-  return 0; // fit x availability composite decides within clean names (R-078)
+  if (c._status === "avail" && c._fit >= 6) return 0;
+  if (c._status === "unknown" && c._fit >= 12) return 0;
+  if (c._status === "taken" && c._fit >= 15) return 0; // only exceptional taken fits share the top band
+  return 1;
 }
 function tieredScore(c) { return -rankTier(c) * 1000 + composite(c); }
 function greedyOrder(list, scoreFn) {
@@ -604,7 +607,7 @@ export async function onRequestPost({ request, env }) {
     attrs.natureBrief = briefIsNature(briefWords(kwList, b.description));
     const STYLE_CONTRACT = {
       brandable: "STYLE CONTRACT (strict, every model): Brandable = SHORT coined single words, 5-9 letters, built from brief morphemes. Two-word compounds, CamelCase pairs and nature-word names are failures. If it reads as two English words, discard it.",
-      evocative: "STYLE CONTRACT (strict): Evocative = real-word imagery TONE-MATCHED to the brief attributes below. Premium/minimalist briefs get restraint and garment/tailoring cues, not nature clichés. Warm/artisan briefs get hearth/craft cues.",
+      evocative: "STYLE CONTRACT (strict): Evocative = real-word imagery TONE-MATCHED to the brief attributes below. Premium/minimalist briefs get restraint and garment/tailoring cues, not nature clichés. Warm/artisan briefs get hearth/craft cues. DISTINCTIVENESS: plain descriptive pairs (FabricLine, TailorMark, Hemline pattern) are registered — at least half the names must pair words nobody pairs in this category or carry a coined twist, 8-13 letters.",
       compound: "STYLE CONTRACT (strict): one fused word, both halves meaningful and attribute-mapped.",
       phrase: "STYLE CONTRACT (strict): two or three separate real words, attribute-mapped.",
       auto: "STYLE CONTRACT: mostly short coined brandables; any evocative/compound names must be tone-matched to the attributes.",

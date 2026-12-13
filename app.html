@@ -470,11 +470,15 @@ function tierOf(n){
   const clean=cleanOf(n.name);
   if(n.soup||n.risk||TRUNC_END.test(clean))return 3;
   if(typeof n.fit==='number'&&n.fit<5)return 2;
-  return 0; // R-078 fit bands: composite decides, avail bonus inside
+  const f=typeof n.fit==='number'?n.fit:8;
+  if(n.domainStatus==='avail'&&f>=6)return 0;
+  if(n.domainStatus==='taken'&&f>=15)return 0;
+  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=12)return 0;
+  return 1;
 }
 function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
-  return base+(n.domainStatus==='avail'?14:n.domainStatus==='taken'?0:5);
+  return base+(n.domainStatus==='avail'?22:n.domainStatus==='taken'?0:6);
 }
 function selectTranche(limit){
   // Peek-select up to `limit` names without consuming the queue.
@@ -577,7 +581,7 @@ function fitOf(item){
   return f;
 }
 function compositeOf(el){
-  const bonus=el.dataset.status==='avail'?14:el.dataset.status==='taken'?0:8;
+  const bonus=el.dataset.status==='avail'?22:el.dataset.status==='taken'?0:8;
   const base=el.dataset.score!==undefined&&el.dataset.score!==''?+el.dataset.score:(+el.dataset.fit||0);
   return base+bonus;
 }
