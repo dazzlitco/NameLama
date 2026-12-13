@@ -1,3 +1,6 @@
+## Latest: R-076 generation overhaul (2026-12-13) — see RECORD_REGISTER R-076
+- Full-pool return (up to 72), infinite scroll append-stream, top-up, aiDown un-latched, prompt/gates/temperature rework. Measured first-24 availability aggregate 42.5% (was 27.5%; Namelix 45.3%): coffee 58%, clothing 50%, bakery 67%, dental 29%, tech 8% (mini ceiling). Recommended user AI_POOL rebalance in R-076. Chrome re-benchmark pending.
+
 ## Latest: R-075 pages.dev no-index (2026-12-12)
 - functions/_middleware.js: *.pages.dev gets X-Robots-Tag noindex,nofollow on every response + robots.txt Disallow:/; namelama.com untouched. Only root domain indexable.
 
