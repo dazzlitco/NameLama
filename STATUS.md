@@ -1,3 +1,6 @@
+## Latest: R-079 round 4 UX defect fixes (2026-12-13) — see RECORD_REGISTER R-079
+- Scroll-gate state machine (genuine downward movement only, 2 auto tranches then hard pause until button click, no timer/observer/prefetch loads), Generate More enabled whenever not fetching, top-up max 1 extra pool before first reveal. Phantom checking fixed (pending Map, settle-once all paths, TTL sweep, footer refresh). Brief fields no longer persist into fresh tabs (settings/style only) + Start fresh + material-change description auto-clear. Disliked scoped per brief hash. Assets ?v=64. Logic suite + headless DOM test pass (wait-no-scroll stays 24; scroll -> 72 then pause; click -> 84; checking settles). No prompt/model/ranking change; AI_POOL decision still pending user. Chrome re-benchmark pending.
+
 ## Latest: R-078 generation round 3 relevance (2026-12-13) — see RECORD_REGISTER R-078
 - Brief-attribute extraction + style contracts + nature-template ban, fit-band ranking, soup additions; phantom checking fix (pending set), runaway auto-chain pause (3 tranches/scroll), template family caps, late-check unrevealed re-sort. Simulated revealed-tranche availability 59.2% (raw first-24 35.6%), top-10s attribute-mapped, zero nature template. Models seen mini+deepseek only. Chrome re-benchmark pending.
 

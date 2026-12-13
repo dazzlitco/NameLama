@@ -29,7 +29,7 @@
         <h3>About your brand</h3>
         <p class="wiz-sub">A few keywords is all it takes. The description is optional, but it sharpens the results.</p>
         <div class="wiz-field">
-          <label for="kw">Keywords</label>
+          <label for="kw">Keywords <button type="button" class="desc-clear" id="start-fresh-btn" onclick="startFresh()" style="float:right">Start fresh</button></label>
           <input type="text" id="kw" placeholder="e.g. coffee, delivery, fast" autocomplete="off">
           <p class="hint">Separate keywords with commas. Press Enter to continue.</p>
         </div>
@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=63"></script>
-<script src="cards.js?v=63"></script>
+<script src="generator.js?v=64"></script>
+<script src="cards.js?v=64"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -222,12 +222,63 @@ let view='results';           // 'results' | 'saved'
 let genToken=0;               // invalidates in-flight batches on new run
 let batchesLoaded=0, totalShown=0, availShown=0, unknownShown=0, loadingOwner=0, aiDown=false, generating=false, hasGenerated=false;
 let poolQueue=[], fetchCount=0, batchIndex=0, fetching=false;
-let pendingChecks=new Set(); // R-078: checking count derives from this set, never a hand counter
-let autoTranches=0, lastScrollY=window.scrollY; // runaway-loading guard
+let pendingChecks=new Map(); // R-079: key token:dom -> {dom,since}; footer count = map size, single source of truth
+let autoTranches=0; // consecutive auto tranches since last button click (hard pause at 2)
+let scrollGate={baseline:window.scrollY,armed:false,paused:false}; // R-079 scroll gate state machine
+let gateSuppressUntil=0; // programmatic scrollIntoView never arms the gate
+let briefHash='', dislikedByBrief=new Map(); // avoid/disliked scoped per brief (R-079)
 let modalItem=null;
 let activeFetchController=null;      // abort handle for the in-flight batch
 const cancelledTokens=new Set();     // explicit cancel invalidation (R-057)
 let lastBriefKwKey='', lastBriefDesc=''; // description-contamination guard
+
+/* === R-079 pure logic (unit-tested by extraction) ===
+   Scroll gate: an auto tranche may load ONLY when (a) the user has made
+   genuine downward scroll movement (>120px) since the last tranche
+   finished, (b) fewer than 2 auto tranches have run since the last
+   Generate More click, and (c) no fetch is in flight. Parked-at-bottom,
+   timers, observers and prefetch can never trigger a load. */
+const SCROLL_ARM_PX=120, MAX_AUTO_TRANCHES=2, PENDING_TTL_MS=25000;
+function gateOnScroll(g,y){
+  if(y>g.baseline+SCROLL_ARM_PX)g.armed=true; // genuine downward movement
+  return g;
+}
+function gateCanAutoLoad(g,fetching){
+  return !!(g.armed&&!g.paused&&!fetching);
+}
+function gateAfterAutoTranche(g,y,autoCount){
+  g.armed=false; g.baseline=y; // require NEW downward movement from here
+  if(autoCount>=MAX_AUTO_TRANCHES)g.paused=true; // hard pause until button click
+  return g;
+}
+function gateOnManualClick(g,y){
+  g.paused=false; g.armed=false; g.baseline=y;
+  return g;
+}
+/* Pending domain checks: every queued check owns one map entry; every
+   exit path (resolved, stale token, dismissed, dropped, invalidated,
+   TTL sweep) deletes it exactly once. Count is always map.size. */
+function pendingAdd(map,key,dom,now){ if(!map.has(key))map.set(key,{dom,since:now}); return map.size; }
+function pendingDone(map,key){ map.delete(key); return map.size; }
+function pendingSweep(map,now,ttl){
+  let removed=0;
+  for(const [k,v] of map){ if(now-v.since>ttl){map.delete(k);removed++;} }
+  return removed;
+}
+/* Brief identity + description carry decision. */
+function briefHashOf(kws,desc,style){
+  const raw=(kws.join(' ')+'|'+String(desc||'').trim().toLowerCase()+'|'+style);
+  let h=0; for(let i=0;i<raw.length;i++)h=((h<<5)-h+raw.charCodeAt(i))|0;
+  return 'b'+(h>>>0).toString(36);
+}
+function descCarryAction(lastKwKey,lastDesc,newKwKey,desc){
+  if(!desc||!lastKwKey||!lastDesc||desc!==lastDesc)return 'keep';
+  if(newKwKey===lastKwKey)return 'keep';
+  const oldSet=new Set(lastKwKey.split(' ').filter(Boolean));
+  const shared=newKwKey.split(' ').filter(Boolean).some(k=>oldSet.has(k));
+  return shared?'warn':'clear'; // material change: description belongs to old brief
+}
+/* === end R-079 pure logic === */
 
 /* ---------- guided wizard steps (R-054) ----------
    Brand Info → Name Style → Randomness → Settings → Generate.
@@ -311,8 +362,11 @@ function syncGenerateBtn(){syncGenButton();syncStepUI();}
 
 /* ---------- persistence ---------- */
 function savePrefs(){
+  // R-079: persist settings/style only. Keywords + description are a
+  // brief, not a preference — restoring them leaked the previous brief
+  // into every fresh tab.
   try{localStorage.setItem('nl_prefs',JSON.stringify({
-    style,randomness,keywords:$('kw').value,description:$('desc').value,
+    style,randomness,
     exclude:$('exclude').value,maxLength:+$('maxlen').value,tlds:selectedTlds()
   }))}catch(e){}
 }
@@ -321,8 +375,8 @@ function loadPrefs(){
   if(!p)return null;
   if(p.style){style=p.style;document.querySelectorAll('#styles .opt-card').forEach(c=>c.classList.toggle('on',c.dataset.v===style));}
   if(p.randomness){randomness=p.randomness;document.querySelectorAll('#rand .opt-card').forEach(c=>c.classList.toggle('on',c.dataset.v===randomness));}
-  if(p.keywords)$('kw').value=p.keywords;
-  if(p.description)$('desc').value=p.description;
+  // Brief fields intentionally start empty in a fresh tab (R-079);
+  // deep-link params are the only way keywords/description pre-fill.
   if(p.exclude)$('exclude').value=p.exclude;
   if(p.maxLength){$('maxlen').value=p.maxLength;$('lenval').textContent=p.maxLength+' letters';}
   if(Array.isArray(p.tlds)&&p.tlds.length)document.querySelectorAll('#tlds .tld-chip').forEach(c=>c.classList.toggle('on',p.tlds.includes(c.dataset.v)));
@@ -335,9 +389,26 @@ function loadPrefs(){
 function kwKey(){return keywords().join(' ')}
 function checkDescriptionCarry(){
   const desc=$('desc').value.trim();
-  const carried=!!(desc&&lastBriefKwKey&&kwKey()!==lastBriefKwKey&&desc===lastBriefDesc);
+  const action=descCarryAction(lastBriefKwKey,lastBriefDesc,kwKey(),desc);
+  if(action==='clear'){
+    // Keywords share nothing with the brief this description was written
+    // for: it must not silently steer the new brief. Clear + say so.
+    $('desc').value=''; lastBriefDesc='';
+    $('desc-carried').style.display='none';
+    $('desc').classList.remove('carried');
+    $('wiz-note').textContent='Description cleared — it belonged to the previous brief.';
+    return;
+  }
+  const carried=action==='warn';
   $('desc-carried').style.display=carried?'':'none';
   $('desc').classList.toggle('carried',carried);
+}
+function startFresh(){
+  $('kw').value=''; $('desc').value='';
+  lastBriefKwKey=''; lastBriefDesc='';
+  $('desc-carried').style.display='none';
+  $('desc').classList.remove('carried');
+  goStep(1); syncGenerateBtn(); $('kw').focus();
 }
 function clearDescription(){
   $('desc').value=''; lastBriefDesc='';
@@ -528,28 +599,29 @@ async function nextBatch(token){
   const isFirst=batchesLoaded===0&&totalShown===0;
   const availTarget=isFirst?8:6; // first tranche >=8 avail; later >=25%
   try{
-    // Availability-first loop (R-077): before revealing, if the tranche
-    // we would show is availability-poor, fetch another pool and merge
-    // (max 2 extra fetches, latency-guarded) — the user sees a loading
-    // state, not a taken flood.
-    for(let attempt=0;attempt<3;attempt++){
+    // Fetch budget (R-079): before the FIRST reveal, at most one extra
+    // availability top-up pool (2 fetches total, clearly indicated).
+    // Later tranches: at most one fetch, and only if the queued pool
+    // cannot fill the tranche. Nothing auto-fetches on a timer.
+    const maxFetches=isFirst?2:1;
+    for(let attempt=0;attempt<maxFetches;attempt++){
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       const preview=selectTranche(BATCH);
       const avail=preview.filter(n=>n.domainStatus==='avail'&&tierOf(n)===0).length; // clean available in tranche
       const full=preview.length>=BATCH;
       if(full&&avail>=availTarget)break;
-      if(attempt>=2)break;
+      if(!isFirst&&full)break; // later tranche filled from queue: no fetch
       if(attempt>0&&Date.now()-startedAt>14000)break; // latency guard
       if(fetchCount>=MAX_FETCHES)break;
-      if(full&&avail>=availTarget)break;
+      if(isFirst&&attempt===1)$('first-load-text').textContent='Checking more names for available .coms…';
       let names=null;
       try{names=await fetchBatch(token);aiDown=false;}
       catch(e){aiDown=true;}
       fetchCount++; batchIndex++;
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       if(names&&names.length)poolQueue.push(...names);
-      else if(attempt===1&&!poolQueue.length)poolQueue.push(...localBatch());
-      else if(!names&&attempt===1)break;
+      else if(!poolQueue.length)poolQueue.push(...localBatch());
+      else break;
     }
     const revealed=await revealTranche(token);
     return revealed>0;
@@ -558,7 +630,9 @@ async function nextBatch(token){
   }finally{
     fetching=false;
     if(loadingOwner===token)loadingOwner=0;
-    setTimeout(()=>checkScrollTrigger(),350); // sentinel may already be in view
+    syncMoreBtn(); // Generate More re-enables the moment fetching ends
+    // R-079: NO post-fetch scroll re-check — that self-chained tranches
+    // while parked at the bottom. Only genuine scroll movement re-arms.
   }
 }
 /* Global ranking (R-057 fit-and-available): cards order by the server's
@@ -641,13 +715,25 @@ function queueResolve(item,el,token){
   const key=token+':'+dom;
   if(resolveQueued.has(key))return;
   resolveQueued.add(key);
-  pendingChecks.add(dom); unknownShown=pendingChecks.size;
-  resolveQueue.push({item,el,token,dom,attempts:0});
+  pendingAdd(pendingChecks,key,dom,Date.now()); unknownShown=pendingChecks.size;
+  resolveQueue.push({item,el,token,dom,key,attempts:0});
   pumpResolve();
 }
+function settlePending(e){ // exactly-once exit for a queued check (R-079)
+  pendingDone(pendingChecks,e.key); unknownShown=pendingChecks.size;
+}
+// TTL sweep: a check that never resolves must not haunt the footer.
+setInterval(()=>{
+  if(pendingSweep(pendingChecks,Date.now(),PENDING_TTL_MS)>0){
+    unknownShown=pendingChecks.size; updateStatusLine();
+    if($('more-row').classList.contains('on'))showMoreRow();
+  }
+},4000);
 function pumpResolve(){
   while(resolveActive<2&&resolveQueue.length){
-    const chunk=resolveQueue.splice(0,12).filter(e=>e.token===genToken&&!e.el.dataset.dismissed);
+    const raw=resolveQueue.splice(0,12);
+    const chunk=raw.filter(e=>e.token===genToken&&!e.el.dataset.dismissed);
+    raw.filter(e=>!chunk.includes(e)).forEach(settlePending); // dropped != still checking
     if(!chunk.length)continue;
     resolveActive++;
     resolveChunk(chunk).catch(()=>{}).finally(()=>{resolveActive--;pumpResolve();});
@@ -676,18 +762,18 @@ async function resolveChunk(chunk){
   for(const e of chunk){
     const status=byName[e.dom];
     if(status==='avail'||status==='taken')applyResolved(e,status);
-    else if(e.attempts<1&&e.token===genToken){
+    else if(e.attempts<1&&e.token===genToken&&!e.el.dataset.dismissed){
       e.attempts++;
-      setTimeout(()=>{if(e.token===genToken){resolveQueue.push(e);pumpResolve();}},1500);
-    }else{ // settled as unknown: no longer "checking" (phantom-count fix R-078)
-      pendingChecks.delete(e.dom); unknownShown=pendingChecks.size; updateStatusLine();
+      setTimeout(()=>{if(e.token===genToken&&!e.el.dataset.dismissed){resolveQueue.push(e);pumpResolve();}else{settlePending(e);updateStatusLine();}},1500);
+    }else{ // settled as unknown / stale / dismissed: no longer "checking"
+      settlePending(e); updateStatusLine();
     }
   }
 }
 function applyResolved(e,status){
-  if(e.token!==genToken||e.el.dataset.dismissed)return;
+  settlePending(e); // delete FIRST, even for stale/dismissed (phantom source)
+  if(e.token!==genToken||e.el.dataset.dismissed){updateStatusLine();return;}
   const wasAvail=e.item.domainStatus==='avail';
-  pendingChecks.delete(e.dom); unknownShown=pendingChecks.size;
   poolQueue.sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)); // late checks re-sort unrevealed only
   e.item.domainStatus=status;
   NameCards.setStatus(e.el,status);
@@ -707,6 +793,14 @@ function updateStatusLine(){
   let msg=`${totalShown} names · best fits first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''} · keep scrolling for more`;
   if(aiDown)msg+=' · Live AI is busy right now — showing instant ideas, domain checks still live';
   $('rstatus').textContent=msg;
+  // Footer note must settle with the cards (R-079): taken resolutions
+  // previously left a stale "N still checking" in the footer.
+  if($('more-row').classList.contains('on'))refreshMoreNote();
+}
+function refreshMoreNote(){
+  unknownShown=pendingChecks.size;
+  const paused=scrollGate.paused?' Auto-loading paused —':'';
+  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}.${paused} Keep scrolling, or:`;
 }
 function syncGenButton(){
   const b=$('generate-btn');
@@ -726,11 +820,12 @@ function invalidateGeneration(){
   // auto-batches must stop, not just the current request.
   cancelledTokens.add(genToken);
   if(activeFetchController){try{activeFetchController.abort();}catch(e){}activeFetchController=null;}
-  resolveQueue=resolveQueue.filter(e=>e.token!==genToken);
+  resolveQueue.forEach(settlePending); resolveQueue=[];
+  pendingChecks.clear(); unknownShown=0;
   genToken++; generating=false;
 }
 function cancelGenerate(){
-  invalidateGeneration(); syncGenButton();
+  invalidateGeneration(); syncGenButton(); fetching=false; syncMoreBtn();
   $('first-load').classList.remove('on');
   $('load-row').classList.remove('on');
   if(totalShown&&view==='results')showMoreRow();
@@ -745,7 +840,11 @@ async function startGenerate(){
   hasGenerated=true;
   const token=++genToken;
   view='results'; syncSeg(); stashedResults=null;
-  seen=new Set(); batchesLoaded=0; totalShown=0; availShown=0; unknownShown=0; pendingChecks=new Set(); autoTranches=0; aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0;
+  seen=new Set(); batchesLoaded=0; totalShown=0; availShown=0; unknownShown=0; pendingChecks=new Map(); resolveQueue=[]; resolveQueued.clear();
+  autoTranches=0; scrollGate={baseline:window.scrollY,armed:false,paused:false};
+  briefHash=briefHashOf(keywords(),$('desc').value,style);
+  disliked=dislikedByBrief.get(briefHash)||new Set(); dislikedByBrief.set(briefHash,disliked);
+  aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0;
   $('results').innerHTML='';
   showModelTag(null);
   $('rstatus').textContent='Inventing names…';
@@ -776,8 +875,8 @@ async function startGenerate(){
     // R-076: infinite scroll drives further tranches/fetches; prefetch
     // one tranche ahead so scrolling feels continuous.
     if(token===genToken&&!cancelledTokens.has(token)&&view==='results'){
-      showMoreRow();
-      maybePrefetch(token);
+      showMoreRow(); // R-079: no prefetch — next load needs scroll or click
+      scrollGate.baseline=window.scrollY; scrollGate.armed=false;
     }
   }catch(e){
     if(token===genToken&&view==='results'&&!totalShown){
@@ -792,71 +891,69 @@ async function startGenerate(){
     $('first-load').classList.remove('on');
     $('load-row').classList.remove('on');
     if(token===genToken){generating=false;syncGenButton();}
+    gateSuppressUntil=Date.now()+1500; scrollGate.baseline=window.scrollY; scrollGate.armed=false;
+    syncMoreBtn();
   }
 }
+function syncMoreBtn(){
+  // Generate More is enabled whenever no fetch is in flight (R-079);
+  // the loading label exists only during an actual fetch.
+  const b=$('more-btn'); if(!b)return;
+  b.disabled=!!fetching;
+  b.textContent=fetching?'Loading more names…':'Generate more names';
+}
 function showMoreRow(){
-  unknownShown=pendingChecks.size;
-  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}. Keep scrolling, or:`;
+  refreshMoreNote();
   $('more-row').classList.add('on');
-  const b=$('more-btn'); if(b&&!fetching){b.disabled=false;b.textContent='Generate more names';}
+  syncMoreBtn();
 }
 async function loadMore(manual){
   if(fetching)return;
-  if(manual)autoTranches=0; else autoTranches++;
+  if(manual){autoTranches=0;gateOnManualClick(scrollGate,window.scrollY);}
+  else autoTranches++;
   const token=genToken;
-  // Generate More stays present and visible during auto-load (R-077);
-  // only its label/disabled state changes.
   showMoreRow();
-  const b=$('more-btn'); if(b){b.disabled=true;b.textContent='Loading more names…';}
+  fetching=true; syncMoreBtn(); // label flips only for the fetch duration
   $('load-row').classList.add('on');
   let ok=false;
   try{ok=await nextBatch(token);}catch(e){ok=false;}
   $('load-row').classList.remove('on');
-  if(b){b.disabled=false;b.textContent='Generate more names';}
+  fetching=false;
+  if(!manual)gateAfterAutoTranche(scrollGate,window.scrollY,autoTranches);
+  else{scrollGate.baseline=window.scrollY;scrollGate.armed=false;}
+  syncMoreBtn();
   if(token===genToken&&!cancelledTokens.has(token)&&view==='results'){
     if(!ok&&fetchCount>=MAX_FETCHES)$('more-note').textContent='That is a lot of names — save your favourites or start a fresh brief.';
     else if(!ok)$('more-note').textContent='That batch came back empty — keep scrolling or try tweaking the keywords.';
     showMoreRow();
   }
 }
-function maybePrefetch(token){
-  // Prefetch next pool while user reads current tranche (only when queue low).
-  if(poolQueue.length>=BATCH||fetching||fetchCount>=MAX_FETCHES)return;
-  if(token!==genToken||cancelledTokens.has(token)||view!=='results')return;
-  (async()=>{
-    if(loadingOwner===token)return;
-    loadingOwner=token; fetching=true;
-    try{
-      const names=await fetchBatch(token); aiDown=false;
-      fetchCount++; batchIndex++;
-      if(token===genToken&&names&&names.length)poolQueue.push(...names);
-    }catch(e){aiDown=true;fetchCount++;batchIndex++;}
-    finally{fetching=false;if(loadingOwner===token)loadingOwner=0;setTimeout(()=>checkScrollTrigger(),350);}
-  })();
-}
-/* Infinite scroll (R-076, hardened R-077): sentinel 1200px ahead,
-   plus a scroll-position fallback and post-render re-checks so the
-   trigger can never sit inert when the sentinel is already in view. */
+/* Infinite scroll (R-079 gate): the ONLY auto-load path is genuine
+   downward scroll movement arming the gate while near the bottom.
+   The sentinel/observer never loads by itself, timers never load,
+   and after 2 auto tranches loading hard-pauses until the user
+   clicks Generate More. Parked at the bottom = nothing happens. */
 function nearBottom(){
   const doc=document.documentElement;
   return window.scrollY+window.innerHeight>doc.scrollHeight-1400;
 }
 function checkScrollTrigger(){
-  if(view!=='results'||!hasGenerated||fetching||generating&&fetchCount===0)return;
-  if(autoTranches>=3){showMoreRow();return;} // parked at bottom: pause auto-chain, Generate More enabled (R-078)
+  if(view!=='results'||!hasGenerated||fetching||generating)return;
   if($('modal-veil').classList.contains('on'))return;
+  if(!gateCanAutoLoad(scrollGate,fetching))return;
   const sentinel=$('scroll-sentinel');
   let sentinelNear=false;
   try{sentinelNear=sentinel&&sentinel.getBoundingClientRect().top<window.innerHeight+1200;}catch(e){}
-  if(sentinelNear||nearBottom())loadMore();
+  if(sentinelNear||nearBottom())loadMore(false);
 }
 const scrollObserver=('IntersectionObserver' in window)?new IntersectionObserver(entries=>{
-  if(!entries.some(e=>e.isIntersecting))return;
-  checkScrollTrigger();
+  // Observer only observes; without armed scroll movement it is inert.
+  if(entries.some(e=>e.isIntersecting)&&scrollGate.armed)checkScrollTrigger();
 },{rootMargin:'1200px',threshold:0}):null;
 let scrollTick=false;
 window.addEventListener('scroll',()=>{
-  if(Math.abs(window.scrollY-lastScrollY)>60){autoTranches=0;lastScrollY=window.scrollY;} // genuine scroll movement re-arms auto-load
+  if(Date.now()<gateSuppressUntil){scrollGate.baseline=window.scrollY;scrollGate.armed=false;}
+  else gateOnScroll(scrollGate,window.scrollY); // arms only on >120px downward
   if(scrollTick)return; scrollTick=true;
   requestAnimationFrame(()=>{scrollTick=false;checkScrollTrigger();});
 },{passive:true});
@@ -874,7 +971,7 @@ function cardOpts(index){
   return {index,
     isSaved:n=>saved.includes(n),
     onToggleSave:(name,el)=>toggleSave(name,el),
-    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());if(el.dataset.status==='avail')availShown=Math.max(0,availShown-1);else{pendingChecks.delete(cleanOf(name));unknownShown=pendingChecks.size;}el.remove();totalShown=Math.max(0,totalShown-1);updateStatusLine();},
+    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());if(el.dataset.status==='avail')availShown=Math.max(0,availShown-1);else{pendingDone(pendingChecks,genToken+':'+cleanOf(name));unknownShown=pendingChecks.size;}el.remove();totalShown=Math.max(0,totalShown-1);updateStatusLine();},
     onInfo:(name,item)=>openModal(item),
     onDomains:(name,item)=>openModal(item,true),
   };
@@ -1051,15 +1148,9 @@ if(q&&q.trim()){
   // Homepage hero: keywords pre-filled, Step 1 complete, land on Step 2.
   // No auto-generation — the user walks Next → Next → Generate.
   $('kw').value=q;
-  // Hero keywords + a persisted description from a different brief =
-  // contamination risk: flag the description, don't silently reuse it.
-  if(!_qdesc&&savedPrefs&&savedPrefs.description&&savedPrefs.keywords&&
-     q.toLowerCase().split(/[,\s]+/).filter(Boolean).join(' ')!==
-     String(savedPrefs.keywords).toLowerCase().split(/[,\s]+/).filter(Boolean).join(' ')){
-    lastBriefKwKey=String(savedPrefs.keywords).toLowerCase().split(/[,\s]+/).filter(Boolean).join(' ');
-    lastBriefDesc=String(savedPrefs.description).trim();
-  }
-  savePrefs(); checkDescriptionCarry(); maxVisitedStep=2; goStep(2);
+  // R-079: no persisted brief to contaminate this; description comes
+  // only from the deep link itself.
+  savePrefs(); maxVisitedStep=2; goStep(2);
 }else{
   goStep(1);
 }
