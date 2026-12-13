@@ -197,6 +197,16 @@ async function callModel(provider, model, system, prompt, temperature, maxTokens
   // Names-only output; tolerate {name} objects from older prompts/providers.
   return parsed.map(x => typeof x === "string" ? x.trim() : String(x?.name || "").trim()).filter(Boolean);
 }
+function avoidPrompt(avoid) {
+  const list = [...avoid];
+  if (list.length <= 70) return `Do NOT repeat any of these already-shown names: ${list.join(", ")}.`;
+  const roots = {}, tails = {};
+  for (const n of list) { const c = n.replace(/[^a-z]/g, ""); if (c.length < 4) continue;
+    roots[c.slice(0, 4)] = (roots[c.slice(0, 4)] || 0) + 1;
+    tails[c.slice(-4)] = (tails[c.slice(-4)] || 0) + 1; }
+  const top = o => Object.entries(o).sort((a, z) => z[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}×${v}`).join(", ");
+  return `Already shown ${list.length} names — do NOT repeat them or close variants. Most-used opening roots to avoid: ${top(roots)}. Most-used endings to avoid: ${top(tails)}. Most recent shown: ${list.slice(-60).join(", ")}.`;
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function checkCom(label) {
   const work = (async () => {
@@ -278,8 +288,34 @@ function fitScore(c, words, styleKey) {
   else if (styleKey === "compound") score += wordCount === 1 ? 2 : -8;
   else if (styleKey === "realwords") score += wordCount <= 2 ? 1 : -5;
   else if (["brandable", "evocative", "alternate", "nonenglish"].includes(styleKey)) score += wordCount === 1 ? 1 : -5;
+  // Truncated fragments (Clothin, Essent, Cloakd): a brief word with its
+  // ending chopped off is not a coinage, it is a typo (R-076).
+  if (words.some(w => w.length >= 6 && s.length >= 5 && s.length < w.length && w.startsWith(s))) score -= 16;
+  if (/(kd|gd|bd|pt|tch|dge)$/.test(s) && !["watch","match","patch","catch","lodge","badge","bridge","edge","pledge"].includes(s)) score -= 6;
+  // Single common dictionary words are almost always registered and
+  // unownable as brands (R-076 taken-risk demotion).
+  if (COMMON_WORDS.has(s)) score -= 8;
+  // Metaphor credit (R-076): semantic cue roots from the brief's world
+  // count as fit even without lexical keyword overlap.
+  if (overlap < 2 && CUE_ROOTS.some(c => words.some(w => w.startsWith(c[0])) && c[1].some(r => s.includes(r)))) score += 3;
   return Math.round(score * 10) / 10;
 }
+const COMMON_WORDS = new Set(["aether","clarity","summit","harbor","harbour","beacon","ember","willow","cedar","atlas","orbit","nova","pulse","vertex","zenith","apex","onyx","quartz","velvet","marble","copper","silver","golden","crystal","diamond","emerald","ruby","pearl","ivory","amber","coral","jade","opal","flint","slate","granite","meadow","valley","canyon","summit","peak","ridge","shore","coast","haven","grove","field","stone","river","ocean","cloud","storm","breeze","flame","spark","glow","bloom","petal","leaf","root","branch","acorn","birch","maple","oak","pine","sage","mint","basil","olive","lemon","peach","plum","berry","honey","sugar","spice","cream","milk","bread","cake","candy","coffee","tea","wine","beer","gold","iron","steel","pearl"]);
+const CUE_ROOTS = [
+  ["coffee",["brew","bean","roast","crema","pour","cup","cafe","espresso","aroma"]],
+  ["dental",["smile","pearl","enamel","bright","gentle","care","tooth","grin"]],
+  ["cloth",["thread","weave","linen","cotton","fabric","stitch","loom","drape","silk","wool"]],
+  ["fashion",["thread","weave","linen","cotton","fabric","stitch","loom","drape","silk","velvet"]],
+  ["bakery",["crumb","crust","oven","flour","dough","golden","rise","knead","sugar"]],
+  ["tech",["circuit","pixel","node","byte","cloud","data","logic","quantum","vector","signal"]],
+  ["software",["circuit","pixel","node","byte","cloud","logic","vector","signal","stack"]],
+  ["fitness",["pulse","stride","forge","peak","summit","vigor","motion","lift"]],
+  ["clean",["sparkle","fresh","pure","shine","crisp","tidy","gleam"]],
+  ["beauty",["glow","petal","silk","velvet","bloom","radiant","luxe"]],
+  ["salon",["glow","silk","shear","style","luxe","velvet"]],
+  ["restaurant",["table","feast","flavor","savor","kitchen","fork","plate"]],
+  ["food",["feast","flavor","savor","fork","plate","taste"]],
+];
 const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|store|labs?|pro|go|up|ly|nest|base|spot|loop|forge|flow|wave|sync|wise|path|grid|lane|port|deck|hq|ify|ster|wise)$/;
 // Suffix-soup gate (R-057). R-056 still emitted Bookara / Readova /
 // Voltaze / Spangine / Dentuvae: a real root with a fashionable invented
@@ -322,6 +358,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
+  ["clarityn", null], ["tenable", null], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -367,7 +404,7 @@ function tailKey(clean) {
 function diversityPenalty(c, counts) {
   const r = counts.roots.get(c._root) || 0;
   const t = counts.tails.get(c._tail) || 0;
-  return (r >= 3 ? (r - 2) * 10 : 0) + (t >= 3 ? (t - 2) * 10 : 0);
+  return (r >= 2 ? (r - 1) * 9 : 0) + (t >= 3 ? (t - 2) * 10 : 0);
 }
 function notePattern(c, counts) {
   counts.roots.set(c._root, (counts.roots.get(c._root) || 0) + 1);
@@ -396,8 +433,20 @@ function greedyOrder(list, scoreFn) {
   }
   return out;
 }
+function editDist(a, b) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 2) return 99;
+  const dp = Array.from({length: m + 1}, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    dp[i][j] = Math.min(dp[i-1][j] + 1, dp[i][j-1] + 1, dp[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return dp[m][n];
+}
 function nearDupe(a, b) {
   if (a === b) return true;
+  const d = editDist(a, b);
+  if (Math.min(a.length, b.length) >= 6 && d <= 1) return true;
+  if (Math.min(a.length, b.length) >= 9 && d <= 2) return true;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   if (long.startsWith(short) && long.length - short.length <= 2) return true;
   // Shared 5-letter prefix with similar length: variants of one idea.
@@ -421,6 +470,13 @@ const COMPOUND_ANGLES = [
   "Angle for this batch: metaphor compounds — fuse a brief root with a vivid metaphor word into one word.",
   "Angle for this batch: compressed compounds — truncate and fuse two meaningful brief words into one short ownable word.",
 ];
+const FEWSHOT = {
+  evocative: "Worked examples of the standard (for a clothing brief): CedarCotton (material + nature image), NomadGrey (traveller + colour mood), VelvetTrail, LinenHarbor — two real evocative words fused, instantly picturable, no truncated fragments. For other briefs use the same pattern with this brief's imagery.",
+  brandable: "Worked examples of the standard: coined from brief morphemes with a clean sound — e.g. for a bakery: Crumbella is too cute, better Kneadly is suffix-lazy; aim for blends like Flourish-rooted 'Flourra' no — clean blends like 'Doughven', 'Crustal' pattern: recognisable root + natural ending, spellable after one hearing.",
+  compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word (EmberTrail, HarborBean, ThreadSummit pattern) — both halves meaningful, neither half a generic suffix.",
+  phrase: "Worked examples of the standard: Swoon & Marry, Dollar Shave Club pattern — two or three real words with a promise or image, sayable in conversation.",
+  auto: "Worked examples of the standard: mix coined morpheme blends, evocative two-word fusions (CedarCotton pattern) and a few compounds — every name picturable and spellable after one hearing.",
+};
 function angleFor(styleKey, i) {
   if (styleKey === "phrase") return PHRASE_ANGLES[i % PHRASE_ANGLES.length];
   if (styleKey === "compound") return COMPOUND_ANGLES[i % COMPOUND_ANGLES.length];
@@ -451,7 +507,8 @@ export async function onRequestPost({ request, env }) {
     const kwChunks = kwList.map(k => String(k).toLowerCase().replace(/[^a-z0-9]/g, "")).filter(k => k.length >= 3);
     const style = STYLE_GUIDE[b.style] || STYLE_GUIDE.auto;
     const randomness = { low: "Stay close to the keywords — direct and relevant.", medium: "Balance relevance with creativity — inventive, but always recognisably about this business.", high: "Be highly creative — surprising metaphors and bold coinages, but every name must still trace back to this brief." }[b.randomness] || "";
-    const baseTemp = b.randomness === "high" ? 1.15 : b.randomness === "low" ? 0.55 : 0.95;
+    const baseTemp = b.randomness === "high" ? 1.0 : b.randomness === "low" ? 0.6 : 0.8;
+    const batchIndex = Math.max(0, Math.min(40, parseInt(b.batchIndex) || 0));
     const excl = asArr(b.exclude).map(e => String(e).toLowerCase());
     const avoid = new Set([...avoidArr, ...likedArr].map(s => String(s).toLowerCase()));
 
@@ -473,18 +530,21 @@ export async function onRequestPost({ request, env }) {
       b.description ? `Business: ${b.description}` : "",
       `Style: ${style}.`,
       randomness,
-      angleFor(b.style, i),
+      angleFor(b.style, i + batchIndex),
       b.maxLength ? `Each name must be at most ${b.maxLength} letters (excluding spaces).` : "Prefer names of 5-10 letters.",
       excl.length ? `Never use these words, prefixes or suffixes: ${excl.join(", ")}.` : "",
       likedArr.length ? `The user liked these names — generate more in a similar spirit, but not copies: ${likedArr.slice(0, 24).join(", ")}.` : "",
-      avoid.size ? `Do NOT repeat any of these already-shown names: ${[...avoid].slice(0, 80).join(", ")}.` : "",
+      avoid.size ? avoidPrompt(avoid) : "",
       `THE BRIEF IS EVERYTHING: every name must visibly connect to this business — its keywords${b.description ? ", its description above (weight it heavily)" : ""}, its industry, or the feeling its customer wants. Apply this test to each name before including it: could this name equally suit an unrelated business? If yes, discard it and invent a better-fitting one. A customer hearing the name should sense what the business is or how it feels.`,
       `HOW TO COIN: build invented names from meaningful parts — blend, truncate or echo real words from the brief's world (the way Spotify echoes "spot/identify", Zillow echoes "zillion/pillow", Kodak is short and snap-happy). Every coined name must be pronounceable on first reading and spellable after hearing it once. BANNED: random letter combinations, unpronounceable consonant clusters, names with no discernible link to the brief, keyword-plus-generic-suffix builds (keyword+hub, +ly, +nest, +pro, +go, +up, +labs, +flow, +wave, +sync, +base, +spot, +loop, +forge), and obvious dictionary compounds.`,
       `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected concrete image (trail, plume, vine, harbour, beacon, dew, ember). If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
       `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike or similar, and no coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
-      `PATTERN DIVERSITY: at most 3 names may share the same opening root and at most 3 the same closing tail. Vary roots, metaphors and constructions across the whole list — do not produce ten variations on one prefix or suffix.`,
+      FEWSHOT[b.style] || FEWSHOT.auto,
+      `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix (no Cust-/Caf-/Dent- hammering) and at most 2 the same closing tail. Every name must open differently in sound.`,
+      `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
+      b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -505,7 +565,7 @@ export async function onRequestPost({ request, env }) {
       const states = Array.from({ length: calls }, () => ({ done: false, ok: false, value: null }));
       const pending = states.map((st, i) =>
         callModel(entry.provider, entry.model, system, promptFor(i),
-          Math.min(1.3, Math.max(0.3, baseTemp + [0, 0.18, -0.1][i % 3])), maxTokens)
+          Math.min(1.15, Math.max(0.3, baseTemp + [0, 0.12, -0.08][i % 3] + (batchIndex % 3) * 0.04)), maxTokens)
           .then(v => { st.done = true; st.ok = true; st.value = v; },
                 () => { st.done = true; st.ok = false; }));
       callsMade += calls;
@@ -625,8 +685,8 @@ export async function onRequestPost({ request, env }) {
       soupDemoted: candidates.filter(c => c._soup).length,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; // back-compat for older frontends
-    const out = candidates.slice(0, count)
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}) }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats });
   } catch (e) {
