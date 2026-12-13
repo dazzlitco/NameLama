@@ -246,10 +246,47 @@ function pronounceable(clean) {
   if (/[vjq]$/.test(clean)) return false;                    // truncated-sounding endings (Fablev)
   return true;
 }
+// Nature-template words (R-078): Ember/Cove/Dew/Lark/Meadow/Nest/Aura/Hush
+// contaminated clothing AND tech in round 2 — one template for every brief.
+// Banned unless the brief itself is about nature/outdoors; reuse capped.
+const TEMPLATE_WORDS = ["ember","cove","dew","lark","meadow","nest","aura","hush","fern","willow","birch","grove","haven","harbor","harbour","summit","ridge","valley","canyon","shore","coast","breeze","bloom","petal","acorn","maple","cedar","stone","river","ocean","cloud","storm","flame","spark","glow","leaf","root","branch","sage","mint","olive","velvet","marble","copper","quartz","onyx","atlas","beacon","trail","vine","plume","thread","loom","weave"];
+function templateHits(clean){ return TEMPLATE_WORDS.filter(w=>clean.includes(w)); }
+function briefIsNature(words){ return words.some(w=>/nature|garden|outdoor|forest|farm|park|trail|hiking|camp|flower|plant|landscape|eco|organic/.test(w)); }
+// Brief attributes (R-078): extract audience/tone/values/differentiators
+// from keywords+description into a structured prompt section, and derive
+// cue roots so fit scoring credits names carrying those cues.
+const ATTRIBUTE_CUES = [
+  [/premium|luxury|luxe|upscale|high[- ]end/, "tone: premium — refined, restrained, confident; no cute, no folksy, no nature clichés", ["atelier","maison","noir","velour","sartor","tailor","couture","regal","sovereign","monogram"]],
+  [/minimalist|minimal|simple|clean|timeless|essential/, "tone: minimalist/timeless — short, clean, architectural names; one strong idea, no decoration", ["mono","line","form","plain","pure","essence","staple","core","still","quiet"]],
+  [/young professional|professional|executive|urban|city/, "audience: young professionals — polished, city-ready, boardroom-safe", ["metro","urban","civic","atelier","tailor","sartor","dress","office"]],
+  [/gentle|painless|calm|soothing|anxiety|fear/, "values: gentle and painless — soft sounds, reassurance, no clinical harshness", ["gentle","soft","calm","ease","soothe","tender","mild","serene","comfort"]],
+  [/bright|smile|whiten|healthy|fresh breath/, "outcome: bright healthy smiles — light, clarity, confidence", ["bright","lumen","gleam","pearl","shine","radiant","clear","smile","grin"]],
+  [/modern|innovative|cutting|advanced|state[- ]of/, "tone: modern — current, precise, forward-looking", ["nova","prime","apex","modern","neo","vanta","kinetic"]],
+  [/artisan|handmade|craft|small[- ]batch|handcraft/, "values: artisan/handmade — craft roots, maker's pride, no factory feel", ["craft","hand","maker","atelier","hearth","kiln","oven","forge","knead"]],
+  [/celebrat|custom|bespoke|wedding|party|occasion/, "differentiator: custom/celebration — bespoke, festive, made-for-the-moment", ["bespoke","fete","gala","toast","candle","confetti","ribbon","occasion"]],
+  [/warm|welcoming|cozy|cosy|friendly|neighbourhood|neighborhood|community/, "tone: warm and welcoming — hospitable, human, neighbourhood feel", ["warm","hearth","welcome","gather","table","corner","neighbour","kindred"]],
+  [/independent|local|family[- ]owned|owner/, "values: independent/local — personal, not corporate-chain", ["local","corner","family","owner","independent","kindred"]],
+  [/small business|smb|entrepreneur|freelancer|startup/, "audience: small businesses — approachable and empowering, never enterprise-cold", ["ally","partner","sidekick","crew","mate","helper","booster","champion"]],
+  [/\bai\b|artificial intelligence|automat|machine learning/, "differentiator: AI/automation — intelligence and effortlessness, coined not literal 'AI' suffixes", ["mind","cogn","neuro","synth","auto","effortless","instant","resolve","answer"]],
+  [/support|help desk|customer service|ticket|chat/, "function: customer support — answers, resolution, relief for the customer", ["resolve","answer","reply","assist","help","care","relief","ticket","desk"]],
+  [/espresso|roast|coffee|cafe|café|barista/, "product: coffee/espresso/roasts — roast, crema, pour, bean cues", ["brew","bean","roast","crema","pour","espresso","aroma","cafe","mokka"]],
+  [/pastry|pastries|croissant|bakery|bread|sourdough|cake/, "product: bakery/pastries — crumb, crust, oven, golden cues", ["crumb","crust","oven","flour","dough","golden","knead","sourdough","croissant","butter"]],
+  [/fresh|organic|natural|wholesome/, "values: fresh/natural — clean, honest, unprocessed", ["fresh","pure","honest","raw","verdant","garden"]],
+  [/fast|quick|instant|speed|rapid/, "values: speed — velocity, immediacy", ["swift","rapid","velo","dash","instant","express"]],
+  [/affordable|budget|value|cheap/, "values: affordable — friendly value, no premium signalling", ["value","saver","penny","thrift","budget"]],
+  [/clothing|apparel|fashion|wardrobe|garment/, "product: clothing/wardrobe — garment, tailoring, fabric cues matched to tone", ["drape","tailor","sartor","garment","wardrobe","atelier","stitch","seam","hem"]],
+  [/dental|dentist|clinic|teeth|tooth/, "industry: dental care — clinical trust plus the brief's tone", ["dent","molar","enamel","pearl","smile","clinic"]],
+];
+function extractAttributes(keywords, description){
+  const text=(keywords+" "+(description||"")).toLowerCase();
+  const lines=[], cueRoots=new Set();
+  for(const [re,line,roots] of ATTRIBUTE_CUES) if(re.test(text)){ lines.push(line); roots.forEach(r=>cueRoots.add(r)); }
+  return { lines, cueRoots:[...cueRoots] };
+}
 // Fit score (R-056): how well a name belongs to THIS brief. Model ordering
 // is the strongest signal (it saw the brief); morpheme overlap, sound and
 // length refine it. Range roughly 0..24; availability adds separately.
-function fitScore(c, words, styleKey) {
+function fitScore(c, words, styleKey, attrs) {
   const s = c._clean;
   let score = Math.max(0, 12 - c._pos * 0.55);              // model's own ranking (metaphor fits score here)
   let overlap = 0;
@@ -295,6 +332,19 @@ function fitScore(c, words, styleKey) {
   // Single common dictionary words are almost always registered and
   // unownable as brands (R-076 taken-risk demotion).
   if (COMMON_WORDS.has(s)) score -= 8;
+  // Attribute-cue credit (R-078): names carrying brief-attribute cues
+  // (gentle, premium, artisan, SMB-ally...) score as fit.
+  if (attrs && attrs.cueRoots.some(r => r.length >= 4 && s.includes(r.slice(0, Math.min(r.length, 6))))) score += 3;
+  // Nature-template penalty (R-078): template words are off-brief unless
+  // the brief is nature/outdoors; in Brandable they also break the style
+  // contract (coined short names, not two-word nature compounds).
+  const tmpl = templateHits(s);
+  if (tmpl.length && !(attrs && attrs.natureBrief)) score -= styleKey === "brandable" ? 12 : 7;
+  if (tmpl.length >= 2) score -= 6;
+  // Brandable length/compound penalty (R-078): long fused compounds are
+  // Evocative/Compound territory, not coined brandables.
+  if (styleKey === "brandable" && s.length > 10) score -= (s.length - 10) * 1.5;
+  if (styleKey === "brandable" && /[a-z][A-Z]/.test(String(c.name||""))) score -= 6; // CamelCase two-word compound
   // Metaphor credit (R-076): semantic cue roots from the brief's world
   // count as fit even without lexical keyword overlap.
   if (overlap < 2 && CUE_ROOTS.some(c => words.some(w => w.startsWith(c[0])) && c[1].some(r => s.includes(r)))) score += 3;
@@ -344,6 +394,9 @@ function truncatedPenalty(clean) {
   const lastVowel = Math.max(...["a","e","i","o","u"].map(v => clean.lastIndexOf(v)));
   if (clean.length - 1 - lastVowel >= 4) pen += 24;                                  // missing final vowel
   if (/(ift|istil|orp|urp|emb|omb)$/.test(clean)) pen += 20;                         // Emberift/Holistil shape
+  if (/(yte|vish|vanta|essent)$/.test(clean) || clean.includes("essent")) pen += 28; // Whimsyte/Elanvish/Serevanta/CoveEssent (R-078)
+  if (/ee[a-z]{0,3}ye$/.test(clean) || /(dreen|nye)$/.test(clean)) pen += 28;        // Dreenye (R-078)
+  if (/y[bcdfghjklmnpqrstvwxz]e$/.test(clean) && !/(style|type|hype|lyte)$/.test(clean)) pen += 18;
   return pen;
 }
 function soupPenalty(clean, words) {
@@ -421,17 +474,20 @@ function tailKey(clean) {
 function diversityPenalty(c, counts) {
   const r = counts.roots.get(c._root) || 0;
   const t = counts.tails.get(c._tail) || 0;
-  return (r >= 2 ? (r - 1) * 16 : 0) + (t >= 2 ? (t - 1) * 14 : 0);
+  let pen = (r >= 2 ? (r - 1) * 16 : 0) + (t >= 2 ? (t - 1) * 14 : 0);
+  for (const w of (c._tmpl || [])) { const n = counts.tmpl.get(w) || 0; if (n >= 1) pen += n * 18; } // template family cap (R-078)
+  return pen;
 }
 function notePattern(c, counts) {
   counts.roots.set(c._root, (counts.roots.get(c._root) || 0) + 1);
   counts.tails.set(c._tail, (counts.tails.get(c._tail) || 0) + 1);
+  for (const w of (c._tmpl || [])) counts.tmpl.set(w, (counts.tmpl.get(w) || 0) + 1);
 }
 // Availability bonus (R-057): +6 was too small against the fit spread, so
 // strong available names (Zenmolar) buried below taken ones. +12 surfaces
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
-const AVAIL_BONUS = { avail: 30, unknown: 8, taken: 0 };
+const AVAIL_BONUS = { avail: 14, unknown: 5, taken: 0 }; // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
 function baseScore(c) { return c._fit - c._qualityPenalty; }
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 // Tiered ranking (R-077): clean available names dominate the first
@@ -440,14 +496,13 @@ function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 // genuinely irrelevant available name (fit < 5) does not lead.
 function rankTier(c) {
   if (c._risk || c._soup || c._trunc) return 3;
-  if (c._status === "avail") return c._fit >= 5 ? 0 : 1;
-  if (c._status === "unknown") return 1;
-  return 2;
+  if (c._fit < 5) return 2; // irrelevant names never lead, available or not
+  return 0; // fit x availability composite decides within clean names (R-078)
 }
 function tieredScore(c) { return -rankTier(c) * 1000 + composite(c); }
 function greedyOrder(list, scoreFn) {
   const remaining = [...list];
-  const counts = { roots: new Map(), tails: new Map() };
+  const counts = { roots: new Map(), tails: new Map(), tmpl: new Map() };
   const out = [];
   while (remaining.length) {
     let bestI = 0, bestScore = -Infinity;
@@ -501,11 +556,11 @@ const COMPOUND_ANGLES = [
 ];
 const SATURATED_RE = /\b(tech|software|saas|app|apps|ai|data|digital|platform|fintech|crypto|cloud|automation|analytics|cybersecurity|devtools|api|ml|machine learning|startup software)\b/i;
 const FEWSHOT = {
-  evocative: "Worked examples of the standard (for a clothing brief): CedarCotton (material + nature image), NomadGrey (traveller + colour mood), VelvetTrail, LinenHarbor, ThreadMeadow, SilkSummit — EVERY evocative name is two REAL English words fused (or one real evocative word), instantly picturable. Invented suffixes (-vo, -ure, -ora, -ia, -elle) are failures in this style. For other briefs use the same pattern with this brief's imagery.",
-  brandable: "Worked examples of the standard: coined from brief morphemes with a clean sound — e.g. for a bakery: Crumbella is too cute, better Kneadly is suffix-lazy; aim for blends like Flourish-rooted 'Flourra' no — clean blends like 'Doughven', 'Crustal' pattern: recognisable root + natural ending, spellable after one hearing.",
-  compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word (EmberTrail, HarborBean, ThreadSummit pattern) — both halves meaningful, neither half a generic suffix.",
+  evocative: "Worked examples of the standard: two REAL English words fused (or one real evocative word), instantly picturable AND tone-matched to the brief attributes — premium/minimalist clothing pattern: NomadGrey, AtelierSlate, MarbleThread, QuietTailor (restraint + garment cue, NOT nature clichés like CedarCotton/ThreadMeadow). Warm bakery pattern: HearthCrumb, GoldenWhisk. Invented suffixes (-vo, -ure, -ora, -ia, -elle) are failures in this style.",
+  brandable: "Worked examples of the standard: SHORT coined names (5-9 letters) from brief morphemes — dental pattern: Mendenta, Molarine (root + natural ending); coffee pattern: Mochaire, Brewlume; tech-support pattern: Resolva is taken-style, aim for distinctive compressions of resolve/answer/relief roots. Two-word compounds (EmberSolve, CoveAnswer) are STYLE FAILURES here — that is Evocative, not Brandable.",
+  compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word, tone-matched to the attributes — both halves meaningful, neither half a generic suffix, neither half a nature-template word unless the brief is outdoors.",
   phrase: "Worked examples of the standard: Swoon & Marry, Dollar Shave Club pattern — two or three real words with a promise or image, sayable in conversation.",
-  auto: "Worked examples of the standard: mix coined morpheme blends, evocative two-word fusions (CedarCotton pattern) and a few compounds — every name picturable and spellable after one hearing.",
+  auto: "Worked examples of the standard: mostly short coined morpheme blends, some tone-matched evocative fusions, a few compounds — every name picturable, spellable after one hearing, and mapped to a brief attribute.",
 };
 function angleFor(styleKey, i) {
   if (styleKey === "phrase") return PHRASE_ANGLES[i % PHRASE_ANGLES.length];
@@ -513,9 +568,9 @@ function angleFor(styleKey, i) {
   return ANGLES[i % ANGLES.length];
 }
 const SATURATED_ANGLES = [
-  "Angle for this batch: unexpected real-word pairings ONLY — every name is two concrete real English words fused (9-13 letters), first word from nature/objects/places, second word a brief cue. No invented roots, no tech vocabulary (no task/work/flow/plan/sync/cloud/data/app/soft), no Latin endings.",
+  "Angle for this batch: distinctive outcome coinages ONLY — compress the brief's outcome roots (resolve, answer, relief, assist, instant, effortless) with uncommon letter combinations, 7-11 letters, single coined word. NO nature words (no ember/cove/dew/lark/meadow/fern), NO two-word compounds, no tech vocabulary (task/work/flow/plan/sync/cloud/data/app/soft), no Latin endings.",
   "Angle for this batch: distinctive coinages ONLY — unusual morpheme blends 8-12 letters with uncommon letter combinations, rooted in the brief's customer outcome. Banned roots: task, work, flow, plan, sync, clear, smart, pro, hub. Banned endings: -ent, -ence, -ari, -ory, -lith, -lyt, -ify, -vox, -vix, -ora, -a.",
-  "Angle for this batch: metaphor compounds — a vivid outside-tech metaphor fused with one brief cue word, 9-13 letters. If another SaaS could plausibly already use it, discard it.",
+  "Angle for this batch: audience-metaphor coinages — coined names carrying the audience/values attributes (ally, sidekick, relief, calm) fused with one brief cue root, 7-11 letters, single word. Nature-template words banned. If another SaaS could plausibly already use it, discard it.",
 ];
 export async function onRequestPost({ request, env }) {
   const t0 = Date.now();
@@ -545,6 +600,16 @@ export async function onRequestPost({ request, env }) {
     const baseTemp = b.randomness === "high" ? 1.0 : b.randomness === "low" ? 0.6 : 0.8;
     const batchIndex = Math.max(0, Math.min(40, parseInt(b.batchIndex) || 0));
     const excl = asArr(b.exclude).map(e => String(e).toLowerCase());
+    const attrs = extractAttributes(keywords, b.description);
+    attrs.natureBrief = briefIsNature(briefWords(kwList, b.description));
+    const STYLE_CONTRACT = {
+      brandable: "STYLE CONTRACT (strict, every model): Brandable = SHORT coined single words, 5-9 letters, built from brief morphemes. Two-word compounds, CamelCase pairs and nature-word names are failures. If it reads as two English words, discard it.",
+      evocative: "STYLE CONTRACT (strict): Evocative = real-word imagery TONE-MATCHED to the brief attributes below. Premium/minimalist briefs get restraint and garment/tailoring cues, not nature clichés. Warm/artisan briefs get hearth/craft cues.",
+      compound: "STYLE CONTRACT (strict): one fused word, both halves meaningful and attribute-mapped.",
+      phrase: "STYLE CONTRACT (strict): two or three separate real words, attribute-mapped.",
+      auto: "STYLE CONTRACT: mostly short coined brandables; any evocative/compound names must be tone-matched to the attributes.",
+    }[b.style] || "";
+    const attrSection = attrs.lines.length ? `BRIEF ATTRIBUTES (extracted — every name must visibly map to at least one attribute, and none may contradict one):\n- ${attrs.lines.join("\n- ")}` : "";
     const avoid = new Set([...avoidArr, ...likedArr].map(s => String(s).toLowerCase()));
 
     // Parallel fan-out with a soft deadline: smaller concurrent asks finish
@@ -564,6 +629,8 @@ export async function onRequestPost({ request, env }) {
       keywords ? `Keywords: ${keywords}.` : "",
       b.description ? `Business: ${b.description}` : "",
       `Style: ${style}.`,
+      STYLE_CONTRACT,
+      attrSection,
       randomness,
       SATURATED_RE.test(keywords + " " + (b.description || "")) && b.style !== "phrase" ? SATURATED_ANGLES[(i + batchIndex) % SATURATED_ANGLES.length] : angleFor(b.style, i + batchIndex),
       b.maxLength ? `Each name must be at most ${b.maxLength} letters (excluding spaces).` : "Prefer names of 5-10 letters.",
@@ -572,16 +639,17 @@ export async function onRequestPost({ request, env }) {
       avoid.size ? avoidPrompt(avoid) : "",
       `THE BRIEF IS EVERYTHING: every name must visibly connect to this business — its keywords${b.description ? ", its description above (weight it heavily)" : ""}, its industry, or the feeling its customer wants. Apply this test to each name before including it: could this name equally suit an unrelated business? If yes, discard it and invent a better-fitting one. A customer hearing the name should sense what the business is or how it feels.`,
       `HOW TO COIN: build invented names from meaningful parts — blend, truncate or echo real words from the brief's world (the way Spotify echoes "spot/identify", Zillow echoes "zillion/pillow", Kodak is short and snap-happy). Every coined name must be pronounceable on first reading and spellable after hearing it once. BANNED: random letter combinations, unpronounceable consonant clusters, names with no discernible link to the brief, keyword-plus-generic-suffix builds (keyword+hub, +ly, +nest, +pro, +go, +up, +labs, +flow, +wave, +sync, +base, +spot, +loop, +forge), and obvious dictionary compounds.`,
-      `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected concrete image (trail, plume, vine, harbour, beacon, dew, ember). If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
+      `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
       `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike or similar, and no coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      attrs.natureBrief ? "" : `NATURE-TEMPLATE BAN: do not use Ember, Cove, Dew, Lark, Meadow, Nest, Aura, Hush, Fern, Willow, Grove, Haven, Harbor, Summit, Breeze, Bloom or similar nature-template words — this brief is not about nature, and those names fit any business, which is a failure. At most one name in the whole list may contain any such word.`,
       FEWSHOT[b.style] || FEWSHOT.auto,
       `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix and at most 2 the same closing tail; at most 3 names may start with any keyword root (no Dent-/Smil-/Caf-/Brew- hammering) and at most 3 may end with a keyword-derived ending (-dent, -dental, -cafe, -brew). Most names must approach the brief sideways — metaphor, feeling, customer outcome — not by repeating the keyword. Every name must open differently in sound.`,
       `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
-      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: unexpected concrete metaphors from outside tech fused with a brief cue, real-word unexpected pairings (AT LEAST 60% of names: two concrete real words nobody pairs in tech, fused, 9-13 letters — pattern of YeahHarbor, StampWork, TicketFern), or coined roots with uncommon letter patterns (8-12 letters) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, ideally two meaningful parts fused (metaphor + brief cue, e.g. pattern of HarborLogic, EmberStack, QuillMetrics — invent your own, do not copy these). Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
       `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -648,7 +716,8 @@ export async function onRequestPost({ request, env }) {
     // checks cover genuinely different names (R-057).
     const rdapBudget = Math.max(10, 49 - callsMade); // calls + checks <= 49 (free-plan limit 50), fallback calls counted
     candidates.forEach(c => {
-      c._fit = fitScore(c, words, b.style);
+      c._fit = fitScore(c, words, b.style, attrs);
+      c._tmpl = attrs.natureBrief ? [] : templateHits(c._clean);
       c._risk = brandRisk(c._clean, words);
       c._soup = soupPenalty(c._clean, words);
       c._trunc = truncatedPenalty(c._clean);
