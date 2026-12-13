@@ -1,3 +1,6 @@
+## Latest: R-078 generation round 3 relevance (2026-12-13) — see RECORD_REGISTER R-078
+- Brief-attribute extraction + style contracts + nature-template ban, fit-band ranking, soup additions; phantom checking fix (pending set), runaway auto-chain pause (3 tranches/scroll), template family caps, late-check unrevealed re-sort. Simulated revealed-tranche availability 59.2% (raw first-24 35.6%), top-10s attribute-mapped, zero nature template. Models seen mini+deepseek only. Chrome re-benchmark pending.
+
 ## Latest: R-077 generation round 2 availability (2026-12-13) — see RECORD_REGISTER R-077
 - Tiered avail-first ranking, availability-first tranche loop (top-up fetches before reveal), saturated tech angles, truncated/soup gates, near-dupe + family caps, sentinel hardening, Generate More always present, checking-state header counts. Simulated tranche availability: coffee 45.8%, dental 59.7%, clothing 55.6%, bakery 56.3%, tech 61.1% (aggregate >50% vs 26.7% baseline, Namelix 45.3%). AI_POOL rebalance still pending user. Chrome re-benchmark pending.
 
