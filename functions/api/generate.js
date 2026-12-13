@@ -323,11 +323,11 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique"];
+const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette"];
 const SOUP_NATURAL = new Set([
   "sahara", "mascara", "camera", "nova", "supernova", "casanova",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
-  "boutique", "unique", "antique", "critique", "physique",
+  "boutique", "unique", "antique", "critique", "physique", "aurora", "flora", "fauna", "magnolia", "victoria", "gloria", "euphoria", "utopia", "silhouette", "gazelle", "pasture", "nature", "future", "venture", "texture", "couture", "aperture",
 ]);
 function soupPenalty(clean, words) {
   if (SOUP_NATURAL.has(clean)) return 0;
@@ -471,7 +471,7 @@ const COMPOUND_ANGLES = [
   "Angle for this batch: compressed compounds — truncate and fuse two meaningful brief words into one short ownable word.",
 ];
 const FEWSHOT = {
-  evocative: "Worked examples of the standard (for a clothing brief): CedarCotton (material + nature image), NomadGrey (traveller + colour mood), VelvetTrail, LinenHarbor — two real evocative words fused, instantly picturable, no truncated fragments. For other briefs use the same pattern with this brief's imagery.",
+  evocative: "Worked examples of the standard (for a clothing brief): CedarCotton (material + nature image), NomadGrey (traveller + colour mood), VelvetTrail, LinenHarbor, ThreadMeadow, SilkSummit — EVERY evocative name is two REAL English words fused (or one real evocative word), instantly picturable. Invented suffixes (-vo, -ure, -ora, -ia, -elle) are failures in this style. For other briefs use the same pattern with this brief's imagery.",
   brandable: "Worked examples of the standard: coined from brief morphemes with a clean sound — e.g. for a bakery: Crumbella is too cute, better Kneadly is suffix-lazy; aim for blends like Flourish-rooted 'Flourra' no — clean blends like 'Doughven', 'Crustal' pattern: recognisable root + natural ending, spellable after one hearing.",
   compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word (EmberTrail, HarborBean, ThreadSummit pattern) — both halves meaningful, neither half a generic suffix.",
   phrase: "Worked examples of the standard: Swoon & Marry, Dollar Shave Club pattern — two or three real words with a promise or image, sayable in conversation.",
@@ -593,6 +593,7 @@ export async function onRequestPost({ request, env }) {
     let candidates = [];
     for (const batch of batches) batch.forEach((name, pos) => {
       const k = name.toLowerCase();
+      if (/[^\x00-\x7F]/.test(name)) return; // no accented letters (Cafévo)
       const cleanKey = k.replace(/[^a-z0-9]/g, "");
       if (seen.has(cleanKey) || avoid.has(k) || avoid.has(cleanKey) || excl.some(e => k.includes(e))) return;
       if (b.maxLength && name.replace(/\s/g, "").length > b.maxLength) return;
@@ -675,6 +676,14 @@ export async function onRequestPost({ request, env }) {
       ...greedyOrder(selected, c => composite(c)),
       ...greedyOrder(rest, c => composite(c)),
     ];
+    // Drop near-duplicates from the returned pool entirely (Espressia/
+    // Espressi pattern) — keep the higher-ranked of each pair (R-076).
+    const deduped = [];
+    for (const c of candidates) {
+      if (deduped.some(d => nearDupe(d._clean, c._clean))) continue;
+      deduped.push(c);
+    }
+    candidates = deduped;
     const stats = {
       pool: candidates.length,
       available: candidates.filter(c => c._status === "avail").length,
