@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=61"></script>
-<script src="cards.js?v=61"></script>
+<script src="generator.js?v=62"></script>
+<script src="cards.js?v=62"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -220,7 +220,7 @@ let liked=JSON.parse(localStorage.getItem('nf_liked')||'[]');
 let seen=new Set(), disliked=new Set();
 let view='results';           // 'results' | 'saved'
 let genToken=0;               // invalidates in-flight batches on new run
-let batchesLoaded=0, totalShown=0, availShown=0, loadingOwner=0, aiDown=false, generating=false, hasGenerated=false;
+let batchesLoaded=0, totalShown=0, availShown=0, unknownShown=0, loadingOwner=0, aiDown=false, generating=false, hasGenerated=false;
 let poolQueue=[], fetchCount=0, batchIndex=0, fetching=false;
 let modalItem=null;
 let activeFetchController=null;      // abort handle for the in-flight batch
@@ -401,7 +401,8 @@ async function fetchBatch(token){
   }finally{clearTimeout(timer);if(activeFetchController===ctl)activeFetchController=null;}
 }
 const GENERIC=new Set(['app','web','pro','hub','lab','labs','go','my','get','try','use','ren','ai','io','hq','ly','fy','name','brand','shop','store','online','site','tech','soft','cloud','data','media','group','world','best','top','one','all','new','free','easy','fast','smart']);
-const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique)$/;
+const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique|vox|vix|ify)$/;
+const TRUNC_END=/(shp|chp|br|cr|dr|fr|gr|pr|tr|bl|cl|fl|gl|pl|ae|ai|ei|oi|ift|istil)$/;
 function qualityOk(name,kws,maxlen,allowSoup){
   const clean=name.toLowerCase().replace(/[^a-z0-9]/g,'');
   const minLen=maxlen&&maxlen<4?3:4; // no fragments like "App"/"Ren"
@@ -438,21 +439,70 @@ async function waitWhileModal(token){
   while(token===genToken&&!cancelledTokens.has(token)&&$('modal-veil').classList.contains('on'))
     await new Promise(r=>setTimeout(r,300));
 }
-async function revealTranche(token){
-  // Reveal up to BATCH fresh names from the already-fetched pool queue.
+/* Tranche composition (R-077): available-first selection from the pool
+   queue, near-dupe suppression across everything already shown, root/
+   tail family caps per tranche, soup/truncated names last. Unselected
+   names stay queued for later tranches. */
+function cleanOf(name){return String(name).toLowerCase().replace(/[^a-z0-9]/g,'');}
+function editDistFE(a,b){
+  if(Math.abs(a.length-b.length)>2)return 99;
+  const dp=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);
+  for(let j=0;j<=b.length;j++)dp[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)
+    dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return dp[a.length][b.length];
+}
+function nearDupeFE(a,b){
+  if(a===b)return true;
+  const d=editDistFE(a,b), mn=Math.min(a.length,b.length);
+  if(mn>=6&&d<=1)return true;
+  if(mn>=9&&d<=2)return true;
+  const sh=a.length<=b.length?a:b, lo=a.length<=b.length?b:a;
+  if(lo.startsWith(sh)&&lo.length-sh.length<=2)return true;
+  if(sh.length>=6&&a.slice(0,5)===b.slice(0,5)&&Math.abs(a.length-b.length)<=3)return true;
+  if(sh.length>=7&&a.slice(0,4)===b.slice(0,4)&&a.slice(-3)===b.slice(-3))return true;
+  return false;
+}
+function tierOf(n){
+  const clean=cleanOf(n.name);
+  if(n.soup||n.risk||TRUNC_END.test(clean))return 3;
+  if(n.domainStatus==='avail')return (typeof n.fit==='number'&&n.fit<5)?1:0;
+  if(n.domainStatus==='taken')return 2;
+  return 1; // unknown / local
+}
+function selectTranche(limit){
+  // Peek-select up to `limit` names without consuming the queue.
   const kws=keywords(), maxlen=+$('maxlen').value;
-  const fresh=[];
-  while(poolQueue.length&&fresh.length<BATCH){
-    const n=poolQueue.shift();
-    if(!n||!n.name)continue;
-    const k=String(n.name).toLowerCase().replace(/[^a-z0-9]/g,'');
-    if(seen.has(k)||disliked.has(k))continue;
-    if(!qualityOk(String(n.name),kws,maxlen,true))continue;
-    seen.add(k); fresh.push(n);
+  const pool=poolQueue.filter(n=>n&&n.name&&qualityOk(String(n.name),kws,maxlen,true)
+    &&!seen.has(cleanOf(n.name))&&!disliked.has(cleanOf(n.name)));
+  const ordered=[...pool].sort((a,b)=>tierOf(a)-tierOf(b)); // stable: server order within tier
+  const picked=[], roots={}, tails={};
+  for(const relax of [false,true]){
+    for(const n of ordered){
+      if(picked.length>=limit)break;
+      if(picked.includes(n))continue;
+      const clean=cleanOf(n.name);
+      if(!relax){
+        if([...seen].some(k=>nearDupeFE(k,clean)))continue;
+        if(picked.some(m=>nearDupeFE(cleanOf(m.name),clean)))continue;
+        const r=clean.slice(0,4), t=clean.slice(-4);
+        if((roots[r]||0)>=2||(tails[t]||0)>=2)continue;
+        roots[r]=(roots[r]||0)+1; tails[t]=(tails[t]||0)+1;
+      }else if(picked.some(m=>cleanOf(m.name)===clean))continue;
+      picked.push(n);
+    }
+    if(picked.length>=limit)break;
   }
+  return picked;
+}
+async function revealTranche(token){
+  const fresh=selectTranche(BATCH);
   if(!fresh.length)return 0;
   await waitWhileModal(token);
   if(token!==genToken||cancelledTokens.has(token))return 0;
+  const pickedSet=new Set(fresh);
+  poolQueue=poolQueue.filter(n=>!pickedSet.has(n));
+  fresh.forEach(n=>seen.add(cleanOf(n.name)));
   renderBatch(fresh);
   batchesLoaded++;
   return fresh.length;
@@ -461,31 +511,41 @@ async function nextBatch(token){
   if(cancelledTokens.has(token)||token!==genToken)return false;
   if(loadingOwner===token)return false;
   loadingOwner=token; fetching=true;
+  const startedAt=Date.now();
+  const isFirst=batchesLoaded===0&&totalShown===0;
+  const availTarget=isFirst?8:6; // first tranche >=8 avail; later >=25%
   try{
-    // 1) Reveal from pool first — no API call needed (R-076).
-    let revealed=await revealTranche(token);
-    if(revealed>=BATCH)return true;
-    // 2) Pool exhausted/short: fetch (top-up until tranche full, max 2 attempts).
-    for(let attempt=0;attempt<2&&revealed<BATCH;attempt++){
-      if(token!==genToken||cancelledTokens.has(token))return revealed>0;
+    // Availability-first loop (R-077): before revealing, if the tranche
+    // we would show is availability-poor, fetch another pool and merge
+    // (max 2 extra fetches, latency-guarded) — the user sees a loading
+    // state, not a taken flood.
+    for(let attempt=0;attempt<3;attempt++){
+      if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
+      const preview=selectTranche(BATCH);
+      const avail=preview.filter(n=>n.domainStatus==='avail'&&tierOf(n)===0).length;
+      const full=preview.length>=BATCH;
+      if(full&&avail>=availTarget)break;
+      if(attempt>=2)break;
+      if(attempt>0&&Date.now()-startedAt>14000)break; // latency guard
       if(fetchCount>=MAX_FETCHES)break;
+      if(full&&avail>=availTarget)break;
       let names=null;
       try{names=await fetchBatch(token);aiDown=false;}
-      catch(e){aiDown=true;} // un-latched (R-076): retry AI next batch
+      catch(e){aiDown=true;}
       fetchCount++; batchIndex++;
-      if(token!==genToken||cancelledTokens.has(token))return revealed>0;
+      if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       if(names&&names.length)poolQueue.push(...names);
-      else if(attempt===1&&!poolQueue.length)poolQueue.push(...localBatch()); // last resort, labelled via aiDown status
-      const got=await revealTranche(token);
-      revealed+=got;
-      if(!got&&attempt===1)break;
+      else if(attempt===1&&!poolQueue.length)poolQueue.push(...localBatch());
+      else if(!names&&attempt===1)break;
     }
+    const revealed=await revealTranche(token);
     return revealed>0;
   }catch(e){
     return false;
   }finally{
     fetching=false;
     if(loadingOwner===token)loadingOwner=0;
+    setTimeout(()=>checkScrollTrigger(),350); // sentinel may already be in view
   }
 }
 /* Global ranking (R-057 fit-and-available): cards order by the server's
@@ -508,7 +568,7 @@ function fitOf(item){
   return f;
 }
 function compositeOf(el){
-  const bonus=el.dataset.status==='avail'?12:el.dataset.status==='taken'?0:3;
+  const bonus=el.dataset.status==='avail'?30:el.dataset.status==='taken'?0:8;
   const base=el.dataset.score!==undefined&&el.dataset.score!==''?+el.dataset.score:(+el.dataset.fit||0);
   return base+bonus;
 }
@@ -544,7 +604,7 @@ function renderBatch(list){
     catch(e){return;} // skip a broken card, keep the batch alive
     created.push([item,el]);
     totalShown++;
-    if(item.domainStatus==='avail')availShown++;
+    if(item.domainStatus==='avail')availShown++; else if(item.domainStatus!=='taken')unknownShown++;
   });
   // R-076 append-stream: server order within batch, batches appended as
   // sections — displayed order never re-ranks under the user.
@@ -611,10 +671,14 @@ async function resolveChunk(chunk){
 function applyResolved(e,status){
   if(e.token!==genToken||e.el.dataset.dismissed)return;
   const wasAvail=e.item.domainStatus==='avail';
+  if(!wasAvail&&e.item.domainStatus!=='taken')unknownShown=Math.max(0,unknownShown-1);
   e.item.domainStatus=status;
   NameCards.setStatus(e.el,status);
   if(status==='avail'&&!wasAvail){
-    availShown++; updateStatusLine();
+    availShown++;
+  }
+  updateStatusLine();
+  if(status==='avail'&&!wasAvail){
     if($('more-row').classList.contains('on'))showMoreRow();
   }
   e.el.dataset.status=status; // badge/count only; order frozen (R-076)
@@ -622,7 +686,7 @@ function applyResolved(e,status){
 function updateStatusLine(){
   if(view!=='results')return;
   $('rtitle').textContent='Your name ideas';
-  let msg=`${totalShown} names · best fits first · ${availShown} with .com available · keep scrolling for more`;
+  let msg=`${totalShown} names · available .coms first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''} · keep scrolling for more`;
   if(aiDown)msg+=' · Live AI is busy right now — showing instant ideas, domain checks still live';
   $('rstatus').textContent=msg;
 }
@@ -663,7 +727,7 @@ async function startGenerate(){
   hasGenerated=true;
   const token=++genToken;
   view='results'; syncSeg(); stashedResults=null;
-  seen=new Set(); batchesLoaded=0; totalShown=0; availShown=0; aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0;
+  seen=new Set(); batchesLoaded=0; totalShown=0; availShown=0; unknownShown=0; aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0;
   $('results').innerHTML='';
   showModelTag(null);
   $('rstatus').textContent='Inventing names…';
@@ -713,17 +777,22 @@ async function startGenerate(){
   }
 }
 function showMoreRow(){
-  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available. Keep scrolling, or:`;
+  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}. Keep scrolling, or:`;
   $('more-row').classList.add('on');
+  const b=$('more-btn'); if(b&&!fetching){b.disabled=false;b.textContent='Generate more names';}
 }
 async function loadMore(){
-  if(fetching||generating&&fetchCount===0)return;
+  if(fetching)return;
   const token=genToken;
-  $('more-row').classList.remove('on');
+  // Generate More stays present and visible during auto-load (R-077);
+  // only its label/disabled state changes.
+  showMoreRow();
+  const b=$('more-btn'); if(b){b.disabled=true;b.textContent='Loading more names…';}
   $('load-row').classList.add('on');
   let ok=false;
   try{ok=await nextBatch(token);}catch(e){ok=false;}
   $('load-row').classList.remove('on');
+  if(b){b.disabled=false;b.textContent='Generate more names';}
   if(token===genToken&&!cancelledTokens.has(token)&&view==='results'){
     if(!ok&&fetchCount>=MAX_FETCHES)$('more-note').textContent='That is a lot of names — save your favourites or start a fresh brief.';
     else if(!ok)$('more-note').textContent='That batch came back empty — keep scrolling or try tweaking the keywords.';
@@ -742,16 +811,33 @@ function maybePrefetch(token){
       fetchCount++; batchIndex++;
       if(token===genToken&&names&&names.length)poolQueue.push(...names);
     }catch(e){aiDown=true;fetchCount++;batchIndex++;}
-    finally{fetching=false;if(loadingOwner===token)loadingOwner=0;}
+    finally{fetching=false;if(loadingOwner===token)loadingOwner=0;setTimeout(()=>checkScrollTrigger(),350);}
   })();
 }
-/* Infinite scroll (R-076): sentinel 600px ahead of viewport bottom. */
+/* Infinite scroll (R-076, hardened R-077): sentinel 1200px ahead,
+   plus a scroll-position fallback and post-render re-checks so the
+   trigger can never sit inert when the sentinel is already in view. */
+function nearBottom(){
+  const doc=document.documentElement;
+  return window.scrollY+window.innerHeight>doc.scrollHeight-1400;
+}
+function checkScrollTrigger(){
+  if(view!=='results'||!hasGenerated||fetching||generating&&fetchCount===0)return;
+  if($('modal-veil').classList.contains('on'))return;
+  const sentinel=$('scroll-sentinel');
+  let sentinelNear=false;
+  try{sentinelNear=sentinel&&sentinel.getBoundingClientRect().top<window.innerHeight+1200;}catch(e){}
+  if(sentinelNear||nearBottom())loadMore();
+}
 const scrollObserver=('IntersectionObserver' in window)?new IntersectionObserver(entries=>{
   if(!entries.some(e=>e.isIntersecting))return;
-  if(view!=='results'||!hasGenerated||fetching)return;
-  if($('modal-veil').classList.contains('on'))return;
-  loadMore();
-},{rootMargin:'600px'}):null;
+  checkScrollTrigger();
+},{rootMargin:'1200px',threshold:0}):null;
+let scrollTick=false;
+window.addEventListener('scroll',()=>{
+  if(scrollTick)return; scrollTick=true;
+  requestAnimationFrame(()=>{scrollTick=false;checkScrollTrigger();});
+},{passive:true});
 function backToWizard(){
   invalidateGeneration(); syncGenButton();
   $('first-load').classList.remove('on');
@@ -766,7 +852,7 @@ function cardOpts(index){
   return {index,
     isSaved:n=>saved.includes(n),
     onToggleSave:(name,el)=>toggleSave(name,el),
-    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());if(el.dataset.status==='avail')availShown=Math.max(0,availShown-1);el.remove();totalShown=Math.max(0,totalShown-1);updateStatusLine();},
+    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());if(el.dataset.status==='avail')availShown=Math.max(0,availShown-1);else if(el.dataset.status!=='taken')unknownShown=Math.max(0,unknownShown-1);el.remove();totalShown=Math.max(0,totalShown-1);updateStatusLine();},
     onInfo:(name,item)=>openModal(item),
     onDomains:(name,item)=>openModal(item,true),
   };

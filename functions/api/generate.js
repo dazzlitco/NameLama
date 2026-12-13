@@ -323,12 +323,29 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette"];
+const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify"];
 const SOUP_NATURAL = new Set([
   "sahara", "mascara", "camera", "nova", "supernova", "casanova",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
   "boutique", "unique", "antique", "critique", "physique", "aurora", "flora", "fauna", "magnolia", "victoria", "gloria", "euphoria", "utopia", "silhouette", "gazelle", "pasture", "nature", "future", "venture", "texture", "couture", "aperture",
 ]);
+// Truncated-fragment gate (R-077): Nourishp / SlateFabr / Emberift /
+// Chromaet / Holistil / Supporai patterns — a real root with its final
+// vowel/syllable chopped, or a vowel-digraph tail. Heavy penalty keeps
+// them out of the top tranche even when the .com is available.
+const TRUNC_NATURAL = new Set(["drift","lift","swift","shift","craft","draft","thrift","sculpt","prompt","attempt","corrupt","abrupt","bankrupt","disrupt","erupt","interrupt","triumph","nymph","glyph","sylph","lymph","dolphin","muffin","penguin","protein","caffein","sustain","domain","remain","contain","explain","complain","terrain","captain","mountain","fountain","curtain","certain","bargain","villain","porcelain","chaplain","sovereign","foreign"]);
+function truncatedPenalty(clean) {
+  if (TRUNC_NATURAL.has(clean) || clean.length < 6) return 0;
+  let pen = 0;
+  if (/(shp|chp|br|cr|dr|fr|gr|pr|tr|bl|cl|fl|gl|pl|tl)$/.test(clean)) pen += 30; // SlateFabr, Nourishp
+  if (/(ae|ai|ei|oi|ao|eo)$/.test(clean)) pen += 26;                                // Supporai
+  if (/ae/.test(clean)) pen += 22;                                                   // Chromaet
+  if (/[bcdfghjklmnpqrstvwxz]{3,}$/.test(clean)) pen += 24;                          // consonant-final chop
+  const lastVowel = Math.max(...["a","e","i","o","u"].map(v => clean.lastIndexOf(v)));
+  if (clean.length - 1 - lastVowel >= 4) pen += 24;                                  // missing final vowel
+  if (/(ift|istil|orp|urp|emb|omb)$/.test(clean)) pen += 20;                         // Emberift/Holistil shape
+  return pen;
+}
 function soupPenalty(clean, words) {
   if (SOUP_NATURAL.has(clean)) return 0;
   for (const ending of SOUP_ENDINGS) {
@@ -389,7 +406,7 @@ function brandRisk(clean, words) {
 }
 // Pattern-diversity keys (R-057): cap repeated opening roots and closing
 // tails per batch (Dent-/Gent-/Span-/Charge-, Haven/Nest/-ly/-fy...).
-const TAIL_KEYS = ["haven", "nest", "ara", "ova", "aze", "gine", "vae", "alis", "lora", "ique", "hub", "labs", "lab", "flow", "wise", "path", "base", "spot", "loop", "forge", "wave", "sync", "grid", "lane", "port", "deck", "ster", "ify", "ora", "iva", "zen", "via", "ton", "lix", "ly", "fy", "ex", "ix", "ia", "io", "ai"];
+const TAIL_KEYS = ["haven", "nest", "ara", "ova", "aze", "gine", "vae", "alis", "lora", "ique", "hub", "labs", "lab", "flow", "wise", "path", "base", "spot", "loop", "forge", "wave", "sync", "grid", "lane", "port", "deck", "ster", "ify", "ora", "iva", "zen", "via", "ton", "lix", "vox", "vix", "ly", "fy", "ex", "ix", "ia", "io", "ai", "a"];
 function rootKey(clean, words) {
   for (const w of words) {
     const stem = w.slice(0, Math.min(6, w.length));
@@ -404,7 +421,7 @@ function tailKey(clean) {
 function diversityPenalty(c, counts) {
   const r = counts.roots.get(c._root) || 0;
   const t = counts.tails.get(c._tail) || 0;
-  return (r >= 2 ? (r - 1) * 9 : 0) + (t >= 3 ? (t - 2) * 10 : 0);
+  return (r >= 2 ? (r - 1) * 16 : 0) + (t >= 2 ? (t - 1) * 14 : 0);
 }
 function notePattern(c, counts) {
   counts.roots.set(c._root, (counts.roots.get(c._root) || 0) + 1);
@@ -414,9 +431,20 @@ function notePattern(c, counts) {
 // strong available names (Zenmolar) buried below taken ones. +12 surfaces
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
-const AVAIL_BONUS = { avail: 12, unknown: 3, taken: 0 };
+const AVAIL_BONUS = { avail: 30, unknown: 8, taken: 0 };
 function baseScore(c) { return c._fit - c._qualityPenalty; }
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
+// Tiered ranking (R-077): clean available names dominate the first
+// tranche; unknown next; taken only fill. Soup/trademark/truncated
+// names sink below every clean tier however available they are, and a
+// genuinely irrelevant available name (fit < 5) does not lead.
+function rankTier(c) {
+  if (c._risk || c._soup || c._trunc) return 3;
+  if (c._status === "avail") return c._fit >= 5 ? 0 : 1;
+  if (c._status === "unknown") return 1;
+  return 2;
+}
+function tieredScore(c) { return -rankTier(c) * 1000 + composite(c); }
 function greedyOrder(list, scoreFn) {
   const remaining = [...list];
   const counts = { roots: new Map(), tails: new Map() };
@@ -450,7 +478,8 @@ function nearDupe(a, b) {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   if (long.startsWith(short) && long.length - short.length <= 2) return true;
   // Shared 5-letter prefix with similar length: variants of one idea.
-  if (short.length >= 6 && a.slice(0, 5) === b.slice(0, 5) && Math.abs(a.length - b.length) <= 2) return true;
+  if (short.length >= 6 && a.slice(0, 5) === b.slice(0, 5) && Math.abs(a.length - b.length) <= 3) return true;
+  if (short.length >= 7 && a.slice(0, 4) === b.slice(0, 4) && a.slice(-3) === b.slice(-3)) return true; // suffix-farm variants
   return false;
 }
 // Per-call creative angle so parallel calls don't converge — every angle is
@@ -470,6 +499,7 @@ const COMPOUND_ANGLES = [
   "Angle for this batch: metaphor compounds — fuse a brief root with a vivid metaphor word into one word.",
   "Angle for this batch: compressed compounds — truncate and fuse two meaningful brief words into one short ownable word.",
 ];
+const SATURATED_RE = /\b(tech|software|saas|app|apps|ai|data|digital|platform|fintech|crypto|cloud|automation|analytics|cybersecurity|devtools|api|ml|machine learning|startup software)\b/i;
 const FEWSHOT = {
   evocative: "Worked examples of the standard (for a clothing brief): CedarCotton (material + nature image), NomadGrey (traveller + colour mood), VelvetTrail, LinenHarbor, ThreadMeadow, SilkSummit — EVERY evocative name is two REAL English words fused (or one real evocative word), instantly picturable. Invented suffixes (-vo, -ure, -ora, -ia, -elle) are failures in this style. For other briefs use the same pattern with this brief's imagery.",
   brandable: "Worked examples of the standard: coined from brief morphemes with a clean sound — e.g. for a bakery: Crumbella is too cute, better Kneadly is suffix-lazy; aim for blends like Flourish-rooted 'Flourra' no — clean blends like 'Doughven', 'Crustal' pattern: recognisable root + natural ending, spellable after one hearing.",
@@ -546,7 +576,8 @@ export async function onRequestPost({ request, env }) {
       `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
-      /tech|software|app|saas|ai|data|digital|platform/i.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: unexpected concrete metaphors from outside tech fused with a brief cue, or coined roots with uncommon letter patterns (7-11 letters) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -ix, -ex, -is, -us, -ica, -ytic, -ify, -anta. Short 5-7 letter coinages in tech are virtually all registered: make at least 70% of names 8-12 letters, ideally two meaningful parts fused (metaphor + brief cue, e.g. pattern of HarborLogic, EmberStack, QuillMetrics — invent your own, do not copy these). Distinctive length is how availability happens in this namespace.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: unexpected concrete metaphors from outside tech fused with a brief cue, real-word unexpected pairings (two concrete words nobody pairs in tech), or coined roots with uncommon letter patterns (8-12 letters) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, ideally two meaningful parts fused (metaphor + brief cue, e.g. pattern of HarborLogic, EmberStack, QuillMetrics — invent your own, do not copy these). Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
+      `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
       `Rules: no hyphens, no numbers, no accented letters. Every name clearly different from the others — no variants of the same root.`,
@@ -615,8 +646,9 @@ export async function onRequestPost({ request, env }) {
       c._fit = fitScore(c, words, b.style);
       c._risk = brandRisk(c._clean, words);
       c._soup = soupPenalty(c._clean, words);
-      c._qualityPenalty = c._soup + (c._risk ? 60 : 0)
-        + (/tech|software|saas|data|platform/.test(words.join(" ")) && /(ix|ex|is|us|ica|ytic|ify|anta|elo|ero)$/.test(c._clean) ? 18 : 0); // latin-SaaS trap, usually taken (R-076)
+      c._trunc = truncatedPenalty(c._clean);
+      c._qualityPenalty = c._soup + c._trunc + (c._risk ? 60 : 0)
+        + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero)$/.test(c._clean) ? 18 : 0); // latin-SaaS trap, usually taken (R-076/R-077)
       c._root = rootKey(c._clean, words);
       c._tail = tailKey(c._clean);
     });
@@ -626,10 +658,11 @@ export async function onRequestPost({ request, env }) {
     candidates.forEach(c => {
       const literal = words.some(w => w.length >= 4 && c._clean.startsWith(w));
       c._checkScore = baseScore(c)
-        + (literal ? -6 : 3)
-        + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -5 : 0)
-        + (c._clean.length >= 7 && c._clean.length <= 11 ? 2 : 0)
-        + (/[zqxvj]/.test(c._clean) ? 1 : 0);
+        + (literal ? -10 : 4)
+        + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -8 : 0)
+        + (COMMON_WORDS.has(c._clean) ? -10 : 0)
+        + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
+        + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
     const checkOrder = greedyOrder(candidates, c => c._checkScore);
     const toCheck = [], demoted = [];
@@ -652,9 +685,9 @@ export async function onRequestPost({ request, env }) {
     // clean available names (target >=8 of 24) when the pool has them —
     // swapping in available fits above the fit floor, never soup, never
     // trademark risks, never irrelevant names.
-    const ordered = greedyOrder(candidates, c => composite(c));
-    const quota = Math.min(Math.ceil(count / 3), 12);
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && c._fit >= 8;
+    const ordered = greedyOrder(candidates, c => tieredScore(c));
+    const quota = Math.min(Math.ceil(count * 0.42), 14); // R-077: avail target ~42% of first tranche
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && c._fit >= 5;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     let availInBatch = selected.filter(c => c._status === "avail").length;
@@ -675,8 +708,8 @@ export async function onRequestPost({ request, env }) {
       }
     }
     candidates = [
-      ...greedyOrder(selected, c => composite(c)),
-      ...greedyOrder(rest, c => composite(c)),
+      ...greedyOrder(selected, c => tieredScore(c)),
+      ...greedyOrder(rest, c => tieredScore(c)),
     ];
     // Drop near-duplicates from the returned pool entirely (Espressia/
     // Espressi pattern) — keep the higher-ranked of each pair (R-076).
@@ -698,7 +731,7 @@ export async function onRequestPost({ request, env }) {
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}) }));
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}) }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats });
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
