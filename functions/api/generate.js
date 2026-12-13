@@ -106,15 +106,21 @@ function pickProvider(env) {
 // AI_POOL env ("off" or a single entry = no rotation) > starter pool
 // below > legacy AI_PROVIDER/AI_MODEL single-model behaviour.
 // Starter pool verified against the OpenRouter models API 2026-12-10
-// (pricing per 1M tokens in/out): gpt-4o-mini $0.15/$0.60,
-// claude-sonnet-5.5 $2.00/$10.00, deepseek-chat $0.32/$0.89,
-// gemini-3.6-flash $0.75/$3.75.
+// (pricing per 1M tokens in/out): claude-sonnet-5.5 $2.00/$10.00,
+// deepseek-chat $0.32/$0.89, gemini-3.6-flash $0.75/$3.75.
+// R-079 (user decision 2026-12-13): Sonnet pinned primary (weight 3 =
+// ~60% of sessions); gpt-4o-mini REMOVED from the starter pool — it was
+// the relevance ceiling in every benchmark round — and kept only as a
+// last-resort attempt if the whole pool fails (see attempts below).
+// NOTE: prod AI_POOL env overrides this pool entirely. To make this
+// govern production, delete AI_POOL in Cloudflare (recommended) or set
+// it to: anthropic/claude-sonnet-5.5@3;deepseek/deepseek-chat@1;google/gemini-3.6-flash@1
 const STARTER_POOL = [
-  { provider: "openrouter", model: "openai/gpt-4o-mini", weight: 2 },
-  { provider: "openrouter", model: "anthropic/claude-sonnet-5.5", weight: 1 },
+  { provider: "openrouter", model: "anthropic/claude-sonnet-5.5", weight: 3 },
   { provider: "openrouter", model: "deepseek/deepseek-chat", weight: 1 },
   { provider: "openrouter", model: "google/gemini-3.6-flash", weight: 1 },
 ];
+const LAST_RESORT = { provider: "openrouter", model: "openai/gpt-4o-mini" };
 function parsePool(raw) {
   if (raw == null) return null;              // unset -> starter pool
   const s = String(raw).trim();
@@ -587,6 +593,15 @@ export async function onRequestPost({ request, env }) {
     if (pool) {
       const picked = pickFromPool(pool, b.session);
       attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 2);
+      // R-079: when the code starter pool governs (AI_POOL unset), mini
+      // is appended as a last-resort attempt only — reached solely if
+      // both pool attempts fail entirely. Env-set pools are untouched.
+      if (env.AI_POOL == null || String(env.AI_POOL).trim() === "") {
+        const p = PROVIDERS[LAST_RESORT.provider];
+        const key = p && keyOf(env, p);
+        if (key && !attempts.some(e => e.model === LAST_RESORT.model))
+          attempts.push({ provider: { name: LAST_RESORT.provider, ...p, key }, model: LAST_RESORT.model, weight: 0 });
+      }
     } else {
       const provider = pickProvider(env);
       if (!provider) return Response.json({ source: "no-key", names: [] }, { status: 501 });
