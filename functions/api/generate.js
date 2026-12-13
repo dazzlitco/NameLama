@@ -218,7 +218,7 @@ async function checkCom(label) {
     return "unknown";
   })();
   // Soft deadline: a slow registry answer must not block first cards.
-  return Promise.race([work, sleep(2000).then(() => "unknown")]);
+  return Promise.race([work, sleep(2600).then(() => "unknown")]);
 }
 const GENERIC_SUFFIX = /(hub|ly|nest|pro|labs?|flow|wave|sync|base|spot|loop|forge|stack|wise|path|grid|lane|port|deck|hq|go|up|ify|ster)$/;
 const STOPWORDS = new Set(["the","and","for","with","that","this","from","your","you","our","are","business","company","service","services","app","online","best","new","top","get","make","made","help","helps","using","use","used","all","any","per","via"]);
@@ -550,7 +550,7 @@ export async function onRequestPost({ request, env }) {
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
-    const poolTarget = count <= 12 ? 40 : 72;
+    const poolTarget = count <= 12 ? 44 : 84;
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 18 + 80; // names only, ~18 tokens per name
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -572,11 +572,11 @@ export async function onRequestPost({ request, env }) {
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
       `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike or similar, and no coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
       FEWSHOT[b.style] || FEWSHOT.auto,
-      `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix (no Cust-/Caf-/Dent- hammering) and at most 2 the same closing tail. Every name must open differently in sound.`,
+      `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix and at most 2 the same closing tail; at most 3 names may start with any keyword root (no Dent-/Smil-/Caf-/Brew- hammering) and at most 3 may end with a keyword-derived ending (-dent, -dental, -cafe, -brew). Most names must approach the brief sideways — metaphor, feeling, customer outcome — not by repeating the keyword. Every name must open differently in sound.`,
       `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
-      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: unexpected concrete metaphors from outside tech fused with a brief cue, real-word unexpected pairings (two concrete words nobody pairs in tech), or coined roots with uncommon letter patterns (8-12 letters) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, ideally two meaningful parts fused (metaphor + brief cue, e.g. pattern of HarborLogic, EmberStack, QuillMetrics — invent your own, do not copy these). Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: unexpected concrete metaphors from outside tech fused with a brief cue, real-word unexpected pairings (AT LEAST 60% of names: two concrete real words nobody pairs in tech, fused, 9-13 letters — pattern of YeahHarbor, StampWork, TicketFern), or coined roots with uncommon letter patterns (8-12 letters) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, ideally two meaningful parts fused (metaphor + brief cue, e.g. pattern of HarborLogic, EmberStack, QuillMetrics — invent your own, do not copy these). Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
       `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -657,8 +657,12 @@ export async function onRequestPost({ request, env }) {
     // so distinctive coined/metaphor candidates earn checks too.
     candidates.forEach(c => {
       const literal = words.some(w => w.length >= 4 && c._clean.startsWith(w));
+      const kwRootHit = words.some(w => w.length >= 4 && c._clean.startsWith(w.slice(0, 4)));
+      const saturated = SATURATED_RE.test(words.join(" "));
       c._checkScore = baseScore(c)
         + (literal ? -10 : 4)
+        + (kwRootHit ? -6 : 2)
+        + (saturated && c._clean.length >= 9 ? 5 : saturated && c._clean.length <= 7 ? -8 : 0)
         + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -8 : 0)
         + (COMMON_WORDS.has(c._clean) ? -10 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
