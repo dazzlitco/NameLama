@@ -128,6 +128,7 @@
   </div>
   <p class="results-status" id="rstatus">Four quick steps above — keywords, style, randomness, settings — then hit <b>Generate names</b>. Save ♥ the names you like — the next batch leans into your taste.</p>
   <p class="model-tag" id="model-tag" style="display:none"></p>
+  <p id="ai-busy" style="display:none">Live AI is temporarily unavailable — showing instant ideas below (domain checks are still live). We retry automatically. <button class="btn outline" id="ai-retry-btn" onclick="retryAiNow()">Retry AI now</button></p>
   <div class="first-load" id="first-load"><img src="/brand/icon" alt=""><p id="first-load-text">Inventing names…</p></div>
   <div class="mosaic" id="results"></div>
   <div class="empty" id="empty" style="display:none"></div>
@@ -206,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=72"></script>
-<script src="cards.js?v=72"></script>
+<script src="generator.js?v=73"></script>
+<script src="cards.js?v=73"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -221,6 +222,7 @@ let seen=new Set(), disliked=new Set();
 let view='results';           // 'results' | 'saved'
 let genToken=0;               // invalidates in-flight batches on new run
 let batchesLoaded=0, totalShown=0, availShown=0, unknownShown=0, loadingOwner=0, aiDown=false, generating=false, hasGenerated=false;
+let aiCapacity=false, aiRescueTimer=null, aiRescueTries=0, fallbackShown=false; // R-088
 let poolQueue=[], fetchCount=0, batchIndex=0, fetching=false;
 let improving=false, renderedSet=new Set(), renderedMap=new Map(); // R-084/R-087 rendered clean-> {item,el} for count/sort integrity
 let pendingChecks=new Map(); // R-079: key token:dom -> {dom,since}; footer count = map size, single source of truth
@@ -468,7 +470,11 @@ async function fetchBatch(token){
     const work=(async()=>{
       const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(requestBody()),signal:ctl.signal});
-      if(!r.ok)throw new Error('api '+r.status);
+      if(!r.ok){let diag=null;try{diag=(await r.json()).diag;}catch(e){}
+        const errs=((diag&&diag.attempts)||[]).flatMap(a=>(a.calls||[]).map(c=>c.error||'')).join(' ');
+        const err=new Error('api '+r.status);err.diag=diag;
+        err.capacity=/403|Key limit exceeded/i.test(errs);err.rate=/429|rate.?limit/i.test(errs);
+        throw err;}
       const d=await r.json();
       if(!d.names||!d.names.length)throw new Error('empty');
       showModelTag(d);
@@ -500,21 +506,32 @@ function qualityOk(name,kws,maxlen,allowSoup){
   if(!allowSoup&&SOUP_END.test(clean)&&!['sahara','mascara','camera','nova','blaze','glaze','engine','imagine','larvae','flora','boutique','unique','antique'].includes(clean))return false; // suffix-soup gate (R-057)
   return true;
 }
-function localBatch(){
-  const kws=keywords(), excl=requestBody().exclude, maxlen=+$('maxlen').value;
+function localBatch(want){
+  // R-088 description-aware local pool: description content words join
+  // keywords as naming roots; generate a 72-name pool so tranche
+  // selection (avail-first monotonic) has supply; relax gates in
+  // passes so exactly BATCH unique names can always be revealed.
+  const target=want||BATCH*3;
+  const stop=new Set('the a an and or for with that this from your our are is to of in on at by we you it its as be'.split(' '));
+  const descWords=($('desc').value.toLowerCase().match(/[a-z]{3,}/g)||[]).filter(w=>!stop.has(w));
+  const kws=[...new Set([...keywords(),...descWords.slice(0,8)])];
+  const excl=requestBody().exclude, maxlen=+$('maxlen').value;
   const favSuffix=saved.map(s=>s.slice(-2));
   const out=[], inBatch=new Set();
-  const deadline=Date.now()+3000; // wall-clock bound as well as attempt bound
-  let guard=0;
-  while(out.length<BATCH&&guard++<4000&&Date.now()<deadline){
-    let n=NameEngine.genOne(style,kws,randomness);
-    if(favSuffix.length&&Math.random()<.25)n=n.replace(/.{2}$/,favSuffix[Math.floor(Math.random()*favSuffix.length)]);
-    if(!qualityOk(n,kws,maxlen))continue;
-    if(excl.some(e=>n.toLowerCase().includes(e)))continue;
-    const k=n.toLowerCase();
-    if(seen.has(k)||disliked.has(k)||inBatch.has(k))continue;
-    inBatch.add(k);
-    out.push({name:n,feedback:'',domainStatus:undefined});
+  const deadline=Date.now()+4000;
+  for(let pass=0;pass<3&&out.length<target&&Date.now()<deadline;pass++){
+    let guard=0;
+    while(out.length<target&&guard++<6000&&Date.now()<deadline){
+      let n=NameEngine.genOne(style,kws,randomness);
+      if(favSuffix.length&&Math.random()<.25)n=n.replace(/.{2}$/,favSuffix[Math.floor(Math.random()*favSuffix.length)]);
+      if(pass===0&&!qualityOk(n,keywords(),maxlen))continue;
+      if(pass===1&&!qualityOk(n,keywords(),0,true))continue;
+      if(excl.some(e=>n.toLowerCase().includes(e)))continue;
+      const k=cleanOf(n);
+      if(!k||k.length<4||seen.has(k)||disliked.has(k)||inBatch.has(k))continue;
+      inBatch.add(k);
+      out.push({name:n,feedback:'',domainStatus:undefined,local:true});
+    }
   }
   return out;
 }
@@ -894,14 +911,19 @@ async function resolveSpecific(token,names,timeoutMs){
 }
 async function fetchAndMerge(token){
   let names=null;
-  try{names=await fetchBatch(token);aiDown=false;}
-  catch(e){ // R-080: retry AI once before any local-engine fallback
-    try{names=await fetchBatch(token);aiDown=false;}
-    catch(e2){aiDown=true;}
+  try{names=await fetchBatch(token);aiDown=false;aiCapacity=false;}
+  catch(e){
+    aiCapacity=!!e.capacity;
+    if(e.capacity){aiDown=true;} // R-088 deterministic 403: immediate retry only wastes calls
+    else{ // transient/rate: one jittered backoff retry
+      await new Promise(r=>setTimeout(r,1200+Math.random()*1500));
+      try{names=await fetchBatch(token);aiDown=false;}
+      catch(e2){aiDown=true;aiCapacity=!!e2.capacity;}
+    }
   }
   fetchCount++; batchIndex++;
   if(names&&names.length)return mergePool(names);
-  if(poolQueue.length<BATCH)return mergePool(localBatch()); // R-087 top-up to full tranche even when AI fails
+  if(poolQueue.length<BATCH*2){fallbackShown=true;return mergePool(localBatch());} // R-088 local pool supply
   return 0;
 }
 function setImproving(on){
@@ -911,6 +933,44 @@ function setImproving(on){
     const label=row.querySelector('span:nth-child(2)');
     if(label)label.textContent=on?'Improving more options — checking availability…':'Loading more names…';}
   updateStatusLine();
+}
+
+function syncAiBusy(){
+  const el=$('ai-busy'); if(el)el.style.display=(aiDown&&fallbackShown)?'':'none';
+}
+async function retryAiNow(){
+  if(aiRescueTimer){clearTimeout(aiRescueTimer);aiRescueTimer=null;}
+  await aiRescue(genToken,true);
+}
+function scheduleAiRescue(token){
+  if(!aiDown||aiRescueTimer||aiRescueTries>=3)return;
+  const delay=[15000,45000,120000][aiRescueTries]||120000;
+  aiRescueTimer=setTimeout(()=>{aiRescueTimer=null;aiRescue(token);},delay+Math.random()*3000);
+}
+async function aiRescue(token,manual){
+  if(token!==genToken||cancelledTokens.has(token)||!aiDown)return;
+  aiRescueTries++;
+  let names=null;
+  try{names=await fetchBatch(token);}catch(e){aiCapacity=!!e.capacity;scheduleAiRescue(token);syncAiBusy();return;}
+  if(!names||!names.length){scheduleAiRescue(token);return;}
+  aiDown=false;aiCapacity=false;
+  // Replace the fallback tranche unless user saved/liked any of it.
+  const box=$('results');
+  const fb=[...box.querySelectorAll('.mcard')];
+  const fbNames=fb.map(c=>cleanOf((renderedMap.get([...renderedMap.keys()].find(k=>renderedMap.get(k).el===c))||{}).item?.name||''));
+  const userKept=[...saved,...liked].some(n=>fbNames.includes(cleanOf(n)));
+  if(!userKept&&batchesLoaded<=1){
+    fb.forEach(c=>c.remove());
+    renderedSet=new Set();renderedMap=new Map();seen=new Set();poolQueue=[];batchesLoaded=0;totalShown=0;availShown=0;unknownShown=0;pendingChecks=new Map();
+    fallbackShown=false;
+    mergePool(names);
+    await resolvePoolUnknowns(token,120,2500);
+    await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH);
+  }else{
+    fallbackShown=false;mergePool(names);backgroundImprove(token,8);
+  }
+  syncAiBusy();updateStatusLine();syncMoreBtn();
+  if(view==='results')showMoreRow();
 }
 async function backgroundImprove(token,availTarget){
   if(improving)return;
@@ -997,6 +1057,7 @@ async function nextBatch(token){
       }
     }
     if(revealed>0){
+      syncAiBusy(); if(aiDown)scheduleAiRescue(token); // R-088
       // Improve unrevealed queue in background; never blocks paint,
       // scroll or Generate More (fetching flag released in finally).
       const next=selectTranche(BATCH);
@@ -1200,7 +1261,7 @@ function updateStatusLine(){
   syncCountsFromDom();
   let msg=`${totalShown} names · best fits first, available .coms first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''}`;
   if(improving)msg+=' · improving more options…';
-  if(aiDown)msg+=' · Live AI is busy right now — showing instant ideas, domain checks still live';
+  if(aiDown)msg+=' · Live AI temporarily unavailable — instant ideas shown, retrying automatically';
   $('rstatus').textContent=msg;
   // Footer note must settle with the cards (R-079): taken resolutions
   // previously left a stale "N still checking" in the footer.
@@ -1254,7 +1315,7 @@ async function startGenerate(){
   autoTranches=0; scrollGate={baseline:window.scrollY,armed:false,paused:false};
   briefHash=briefHashOf(keywords(),$('desc').value,style);
   disliked=dislikedByBrief.get(briefHash)||new Set(); dislikedByBrief.set(briefHash,disliked);
-  aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0; window._nlModels=[];
+  aiDown=false; aiCapacity=false; fallbackShown=false; aiRescueTries=0; if(aiRescueTimer){clearTimeout(aiRescueTimer);aiRescueTimer=null;} syncAiBusy(); poolQueue=[]; fetchCount=0; batchIndex=0; window._nlModels=[];
   $('results').innerHTML='';
   showModelTag(null);
   $('rstatus').textContent='Inventing names…';

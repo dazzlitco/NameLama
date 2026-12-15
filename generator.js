@@ -22,7 +22,7 @@ function genOne(style,keywords,randomness){
     case 'brandable': name=brandable(kw); break;
     case 'compound': name=compound(kw); break;
     case 'alternate': name=altSpell(kw||rnd(REAL))+(Math.random()<.3?rnd(['ly','fy']):''); break;
-    case 'evocative': name=rnd(EVOC_A)+rnd(EVOC_B); break;
+    case 'evocative': name=(kw&&Math.random()<.55)?rnd(EVOC_A)+cap(kw):rnd(EVOC_A)+rnd(EVOC_B); break; // R-088 description roots
     case 'phrase': name=rnd([cap(rnd(EVOC_A))+' '+cap(kw||rnd(REAL)),cap(rnd(['Swoon','Ever','Golden','Bright','Wild','Pure','True']))+' & '+cap(kw||rnd(REAL)),cap(rnd(['Meet','Find','Love','Say','Go']))+' '+cap(kw||rnd(REAL)),cap(kw||rnd(REAL))+' '+cap(rnd(EVOC_B))]); break;
     case 'nonenglish': name=rnd(NONEN)+(Math.random()<.35?rnd(['a','o','']):''); break;
     case 'realwords': name=(kw&&Math.random()<.5?kw:rnd(REAL)); break;

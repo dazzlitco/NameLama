@@ -1,3 +1,6 @@
+## Latest: R-088 capacity cliff = OpenRouter key limit exhausted $15.03/$15 (2026-12-15) — see RECORD_REGISTER R-088
+- Diag-proven provider 403 all models. USER ACTION: raise/remove per-key limit at OpenRouter + credits. Code: no retry waste on 403, jittered backoff transient, description-aware 72 local pool exactly-24 monotonic, background AI rescue replaces fallback (15/45/120s + Retry button), honest busy banner. Assets ?v=73.
+
 ## Latest: R-087 generation round 11 integrity+relevance (2026-12-15) — SHIPPED, see RECORD_REGISTER R-087
 - Avail-monotonic sort no exceptions, counts derived from badges, always-24 top-up, second-clause quota/weighting (top10 >=3), prefix3 family cap <=2, semantic-drip screen (roster/crusty/kettle/sycophant + critique flag5). Assets ?v=72, commit 120ca82, live both hosts verified.
 - MEASURED simulated tranche with top-up 2/brief: aggregate 70.0% avail, top10 10.0, second-clause top10 9.1, mono/prefix/24-count all pass, latency 4.1-8.9s. Chrome re-benchmark next.
