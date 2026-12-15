@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=71"></script>
-<script src="cards.js?v=71"></script>
+<script src="generator.js?v=72"></script>
+<script src="cards.js?v=72"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -222,7 +222,7 @@ let view='results';           // 'results' | 'saved'
 let genToken=0;               // invalidates in-flight batches on new run
 let batchesLoaded=0, totalShown=0, availShown=0, unknownShown=0, loadingOwner=0, aiDown=false, generating=false, hasGenerated=false;
 let poolQueue=[], fetchCount=0, batchIndex=0, fetching=false;
-let improving=false, renderedSet=new Set(); // R-084 streaming improve + unique counts
+let improving=false, renderedSet=new Set(), renderedMap=new Map(); // R-084/R-087 rendered clean-> {item,el} for count/sort integrity
 let pendingChecks=new Map(); // R-079: key token:dom -> {dom,since}; footer count = map size, single source of truth
 let autoTranches=0; // consecutive auto tranches since last button click (hard pause at 2)
 let scrollGate={baseline:window.scrollY,armed:false,paused:false}; // R-079 scroll gate state machine
@@ -473,6 +473,7 @@ async function fetchBatch(token){
       if(!d.names||!d.names.length)throw new Error('empty');
       showModelTag(d);
       if(Array.isArray(d.attributes))window._nlAttrLines=d.attributes; // R-083 attribute quota
+      if(Array.isArray(d.attributeMeta)){window._nlAttrMeta=d.attributeMeta;window._nlSecondAttrIdx=d.attributeMeta.map((m,i)=>m.second?i:-1).filter(i=>i>=0);} // R-087 second-clause indices
       return d.names;
     })();
     // Race a plain deadline too: even if the fetch promise never settles
@@ -602,6 +603,7 @@ function tierOf(n){
   if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 4;
   // R-086 semantic negative + anti-premium mirror (StillCarrion/Painrise/Brightoma)
   if(/(carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|gore|wound|ache|hurt|pain)/.test(clean)||(/oma$/.test(clean)&&!/(aroma|diploma)$/.test(clean)))return 4;
+  if(/sycophan|roster|crusty/.test(clean)||(/kettle/.test(clean)&&!/kettle|tea/.test((keywords().join(' ')+' '+$('desc').value).toLowerCase())))return 4; // R-087 semantic drip mirror
   try{const brief=(keywords().join(' ')+' '+$('desc').value).toLowerCase();
     if(/premium|luxury|luxe|upscale/.test(brief)&&/(blank|plain|mute|dull|cheap|basic|generic|ordinary|drab|frumpy|thrift|budget|discount)/.test(clean))return 4;}catch(e){}
   const f=typeof n.fit==='number'?n.fit:8;
@@ -616,15 +618,24 @@ function tierOf(n){
 }
 function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
-  return base+(n.domainStatus==='avail'?18:n.domainStatus==='taken'?0:5);
+  // R-087 second-clause weight mirrors server composite.
+  const second=(Array.isArray(n.secondAttrs)&&n.secondAttrs.length)?6:0;
+  return base+(n.domainStatus==='avail'?18:n.domainStatus==='taken'?0:5)+second;
 }
-function selectTranche(limit){
+function hasSecondAttr(n){
+  if(Array.isArray(n.secondAttrs)&&n.secondAttrs.length)return true;
+  const idx=window._nlSecondAttrIdx||[];
+  return Array.isArray(n.attrs)&&n.attrs.some(g=>idx.includes(g));
+}
+function prefix3Of(n){return cleanOf(n.name).slice(0,3);}
+function selectTranche(limit,knownOnly){ // R-087 knownOnly: only avail/taken (monotonic reveal)
   // Peek-select up to `limit` names without consuming the queue.
   const kws=keywords(), maxlen=+$('maxlen').value;
   const pool=dedupeExactList(poolQueue.filter(n=>n&&n.name&&qualityOk(String(n.name),kws,maxlen,true)
+    &&(!knownOnly||n.domainStatus==='avail'||n.domainStatus==='taken')
     &&!seen.has(cleanOf(n.name))&&!disliked.has(cleanOf(n.name))&&!renderedSet.has(cleanOf(n.name))));
   const ordered=[...pool].sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
-  const picked=[], roots={}, tails={};
+  const picked=[], roots={}, tails={}, prefix3={}; // R-087 morpheme family cap
   for(const relax of [false,true]){
     for(const n of ordered){
       if(picked.length>=limit)break;
@@ -633,11 +644,12 @@ function selectTranche(limit){
       if(!relax){
         if([...seen].some(k=>nearDupeFE(k,clean)))continue;
         if(picked.some(m=>nearDupeFE(cleanOf(m.name),clean)))continue;
-        const r=clean.slice(0,4), t=clean.slice(-4), t3=clean.slice(-3);
+        const r=clean.slice(0,4), t=clean.slice(-4), t3=clean.slice(-3), p3=clean.slice(0,3);
+        if((prefix3[p3]||0)>=2)continue; // R-087 Ans-x5 / Pale-x2 monotony cap
         if((roots[r]||0)>=2||(tails[t]||0)>=2||(tails[t3]||0)>=3)continue;
         const tmpl=TEMPLATE_FE.filter(w=>clean.includes(w));
         if(tmpl.some(w=>(tails['tmpl:'+w]||0)>=1))continue; // template family cap 1/tranche (R-078)
-        roots[r]=(roots[r]||0)+1; tails[t]=(tails[t]||0)+1; tails[t3]=(tails[t3]||0)+1;
+        roots[r]=(roots[r]||0)+1; tails[t]=(tails[t]||0)+1; tails[t3]=(tails[t3]||0)+1; prefix3[p3]=(prefix3[p3]||0)+1;
         tmpl.forEach(w=>tails['tmpl:'+w]=(tails['tmpl:'+w]||0)+1);
       }else if(picked.some(m=>cleanOf(m.name)===clean))continue;
       picked.push(n);
@@ -711,33 +723,111 @@ function selectTranche(limit){
   // adjacent near-dupe suppression. Top-10 guarantee re-checked by
   // construction (avail tiers sort first).
   let final=dedupeExactList(picked);
-  final.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a));
-  // Re-assert top-10 >=8 avail if supply exists after final sort.
-  const topAvail=final.slice(0,10).filter(n=>n.domainStatus==='avail').length;
-  if(topAvail<Math.min(8,final.filter(n=>n.domainStatus==='avail').length)){
-    const below=final.slice(10).filter(n=>n.domainStatus==='avail');
-    for(let i=9;i>=0&&below.length;i--){
-      if(final.slice(0,10).filter(n=>n.domainStatus==='avail').length>=8)break;
-      if(final[i].domainStatus==='avail')continue;
-      const cand=below.shift(), bi=final.indexOf(cand);
-      final[bi]=final[i]; final[i]=cand;
+  // R-087 SORT INTEGRITY: availability-monotonic with NO exceptions —
+  // every avail above every unknown above every taken; tier/score
+  // order only within a status. (Tier-first stranded Roastling #19
+  // and Hushanswer #24 below taken names in Chrome round 10.)
+  const monoSort=list=>list.sort((a,b)=>statusRank(b)-statusRank(a)||tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
+  monoSort(final);
+  // R-087 prefix-family cap <=2 enforced on the final tranche (the
+  // relax pass can reintroduce Ans-x5): swap excess family members
+  // for unpicked alternatives, like-for-like on status where possible.
+  {
+    let guard=0;
+    while(guard++<24){
+      const counts={}; final.forEach(n=>{const p=prefix3Of(n);counts[p]=(counts[p]||0)+1;});
+      const over=Object.keys(counts).find(p=>counts[p]>2);
+      if(!over)break;
+      // drop the weakest excess member (last in sorted order)
+      let dropI=-1; for(let i=final.length-1;i>=0;i--){if(prefix3Of(final[i])===over){dropI=i;break;}}
+      const drop=final[dropI];
+      const cand=ordered.filter(n=>!final.includes(n)&&prefix3Of(n)!==over&&(counts[prefix3Of(n)]||0)<2
+        &&(!knownOnly||n.domainStatus==='avail'||n.domainStatus==='taken'))
+        .sort((a,b)=>((b.domainStatus===drop.domainStatus)-(a.domainStatus===drop.domainStatus))||orderScore(b)-orderScore(a))[0];
+      if(cand)final[dropI]=cand; else final.splice(dropI,1); // refill below restores count
+      monoSort(final);
     }
   }
+  // R-087 second-clause top-10 quota >=3 (first tranche), swapping
+  // like-for-like on status so avail-in-top10 is preserved, then
+  // re-sorting monotonically — second-clause bonus in orderScore
+  // keeps swapped names in the top 10 after the sort.
+  if(batchesLoaded===0&&totalShown===0){
+    let guard=0;
+    while(final.slice(0,10).filter(hasSecondAttr).length<3&&guard++<8){
+      const candPool=[...final.slice(10),...ordered.filter(n=>!final.includes(n))]
+        .filter(n=>hasSecondAttr(n)&&!n.soup&&!n.risk&&tierOf(n)<4
+          &&(!knownOnly||n.domainStatus==='avail'||n.domainStatus==='taken'))
+        .sort((a,b)=>orderScore(b)-orderScore(a));
+      if(!candPool.length)break;
+      let done=false;
+      for(const cand of candPool){
+        for(let i=9;i>=0;i--){
+          if(hasSecondAttr(final[i]))continue;
+          if((final[i].domainStatus==='avail')!==(cand.domainStatus==='avail'))continue;
+          const bi=final.indexOf(cand);
+          if(bi>=10){final[bi]=final[i];final[i]=cand;}
+          else final[i]=cand;
+          done=true;break;
+        }
+        if(done)break;
+      }
+      if(!done)break;
+    }
+  }
+  // Adjacent near-dupe suppression may DROP a clone (coffee 23 not 24
+  // in Chrome round 10) — refill from the ordered pool until the
+  // tranche is full again, respecting prefix cap, then re-sort.
   final=suppressAdjacentNearDupes(final);
-  final.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)); // R-086 stable monotonic tail: swaps must not leave taken above avail
-  return final;
+  {
+    let guard=0;
+    while(final.length<limit&&guard++<40){
+      const counts={}; final.forEach(n=>{const p=prefix3Of(n);counts[p]=(counts[p]||0)+1;});
+      const cand=ordered.filter(n=>!final.includes(n)&&(counts[prefix3Of(n)]||0)<2
+        &&(!knownOnly||n.domainStatus==='avail'||n.domainStatus==='taken')
+        &&!final.some(m=>nearDupeFE(cleanOf(m.name),cleanOf(n.name))))
+        .sort((a,b)=>statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a))[0]
+        ||ordered.filter(n=>!final.includes(n)&&(!knownOnly||n.domainStatus==='avail'||n.domainStatus==='taken'))
+          .sort((a,b)=>statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a))[0];
+      if(!cand)break;
+      final.push(cand);
+      final=suppressAdjacentNearDupes(final);
+    }
+  }
+  monoSort(final);
+  // R-087 positional second-clause enforcement AFTER monotonic sort:
+  // swap like-for-like on status within the tranche so >=3 second-
+  // clause names sit in the top 10 without breaking avail-monotonic
+  // order (re-sorting by score would undo the quota swap).
+  if(batchesLoaded===0&&totalShown===0){
+    let guard=0;
+    while(final.slice(0,10).filter(hasSecondAttr).length<3&&guard++<8){
+      let done=false;
+      for(let bi=10;bi<final.length&&!done;bi++){
+        if(!hasSecondAttr(final[bi])||tierOf(final[bi])>=4)continue;
+        for(let i=9;i>=0;i--){
+          if(hasSecondAttr(final[i]))continue;
+          if(final[i].domainStatus!==final[bi].domainStatus)continue;
+          [final[i],final[bi]]=[final[bi],final[i]];done=true;break;
+        }
+      }
+      if(!done)break;
+    }
+  }
+  return final.slice(0,limit);
 }
-async function revealTranche(token,limit){
-  const fresh=selectTranche(limit||BATCH);
+async function revealTranche(token,limit,knownOnly,countBatch){
+  const fresh=selectTranche(limit||BATCH,knownOnly);
   if(!fresh.length)return 0;
   await waitWhileModal(token);
   if(token!==genToken||cancelledTokens.has(token))return 0;
   const pickedSet=new Set(fresh);
   poolQueue=poolQueue.filter(n=>!pickedSet.has(n));
   fresh.forEach(n=>seen.add(cleanOf(n.name)));
+  const before=totalShown;
   renderBatch(fresh);
-  batchesLoaded++;
-  return fresh.length;
+  if(countBatch!==false)batchesLoaded++; // R-087 top-up reveals are same tranche
+  return totalShown-before; // R-087 actual rendered count, not selected
 }
 /* R-083: resolve unknown statuses in the queued pool via /api/domain
    (RDAP only, no AI cost) before spending another generation fetch.
@@ -759,7 +849,12 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
       const d=await r.json();
       const byName={};
       for(const res of (d.results||[]))byName[res.name]=res.status;
-      for(const n of chunk){const st=byName[cleanOf(n.name)];if(st==='avail'||st==='taken')n.domainStatus=st;}
+      for(const n of chunk){const st=byName[cleanOf(n.name)];if(st==='avail'||st==='taken'){n.domainStatus=st;
+        // R-087: background resolve mutating an already-rendered item
+        // was the header-17-vs-badges-18 bug — update badge + counts
+        // from the same source whenever a rendered name resolves.
+        const rec=renderedMap.get(cleanOf(n.name));
+        if(rec&&rec.el.isConnected){NameCards.setStatus(rec.el,st);rec.el.dataset.status=st;syncCountsFromDom();updateStatusLine();resortRenderedTranche(rec.el);}}}
     }catch(e){/* unknowns stay unknown; top-up loop proceeds */}
   }));
   // R-086 progressive reveal: stop waiting as soon as >=12 clean
@@ -784,6 +879,19 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
    (plus a time-boxed RDAP resolve of queued unknowns), then improve
    the UNREVEALED queue in the background — extra pools append/reorder
    only names not yet shown, with a visible improving indicator. */
+async function resolveSpecific(token,names,timeoutMs){
+  const cands=(names||[]).filter(n=>n.domainStatus!=='avail'&&n.domainStatus!=='taken');
+  if(!cands.length)return;
+  const work=Promise.all(cands.map(async n=>{
+    try{
+      const r=await fetch('/api/domain?names='+cleanOf(n.name)+'&tlds=com');
+      if(!r.ok)return; const d=await r.json();
+      const st=(d.results||[])[0]&&d.results[0].status;
+      if(st==='avail'||st==='taken')n.domainStatus=st;
+    }catch(e){}
+  }));
+  await Promise.race([work,new Promise(r=>setTimeout(r,timeoutMs||2500))]);
+}
 async function fetchAndMerge(token){
   let names=null;
   try{names=await fetchBatch(token);aiDown=false;}
@@ -793,7 +901,7 @@ async function fetchAndMerge(token){
   }
   fetchCount++; batchIndex++;
   if(names&&names.length)return mergePool(names);
-  if(!poolQueue.length)return mergePool(localBatch());
+  if(poolQueue.length<BATCH)return mergePool(localBatch()); // R-087 top-up to full tranche even when AI fails
   return 0;
 }
 function setImproving(on){
@@ -860,8 +968,34 @@ async function nextBatch(token){
       await resolvePoolUnknowns(token,120,Math.min(1800,left));
       preview=selectTranche(BATCH);
     }
+    // R-087: resolve the preview's own unknowns, then reveal
+    // known-status names only when the pool can fill the tranche —
+    // an unknown that later resolves avail must never strand below
+    // taken names in a supposedly avail-first tranche.
+    preview=selectTranche(BATCH);
+    if(preview.some(n=>n.domainStatus!=='avail'&&n.domainStatus!=='taken')){
+      setLoadStatus('Confirming .com availability…');
+      await resolveSpecific(token,preview,2500);
+      if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
+    }
+    const knownPreview=selectTranche(BATCH,true);
+    const useKnownOnly=knownPreview.length>=BATCH;
     setLoadStatus('Ranking best available fits first…');
-    const revealed=await revealTranche(token);
+    let revealed=await revealTranche(token,BATCH,useKnownOnly);
+    // R-087 ALWAYS 24 UNIQUE: top up (extra fetch + resolve + reveal
+    // remainder) until the tranche is full or fetches are exhausted.
+    {
+      let guard=0;
+      while(revealed<BATCH&&guard++<3&&fetchCount<MAX_FETCHES&&token===genToken&&!cancelledTokens.has(token)){
+        setLoadStatus('Finding more names to complete your set…');
+        await fetchAndMerge(token);
+        await resolvePoolUnknowns(token,120,1800);
+        const kp=selectTranche(BATCH-revealed,true);
+        const more=await revealTranche(token,BATCH-revealed,kp.length>=BATCH-revealed,false);
+        if(more<=0)break;
+        revealed+=more;
+      }
+    }
     if(revealed>0){
       // Improve unrevealed queue in background; never blocks paint,
       // scroll or Generate More (fetching flag released in finally).
@@ -935,12 +1069,13 @@ function renderBatch(list){
     try{el=NameCards.create(item,cardOpts(i));el.dataset.fit=fitOf(item);el.dataset.score=(typeof item.score==='number'?item.score:fitOf(item));if(item.soup)el.dataset.soup='1';if(item.risk)el.dataset.risk=item.risk;}
     catch(e){return;} // skip a broken card, keep the batch alive
     created.push([item,el]);
-    totalShown++;
-    if(item.domainStatus==='avail')availShown++;
+    el.dataset.tranche=String(batchesLoaded); // R-087 same-tranche resort scope
+    renderedMap.set(cleanOf(item.name),{item,el});
   });
   // R-076 append-stream: server order within batch, batches appended as
   // sections — displayed order never re-ranks under the user.
   for(const [item,el] of created){el.dataset.status=item.domainStatus||'unknown';box.appendChild(el);}
+  syncCountsFromDom(); // R-087 header count = badge count, one source
   for(const [item,el] of created){
     // Unknown ("check") statuses — RDAP stragglers past the server soft
     // deadline, and local-engine names — resolve in the background after
@@ -1022,19 +1157,47 @@ function applyResolved(e,status){
   e.item.domainStatus=status;
   poolQueue.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a)); // R-084 late checks re-sort unrevealed only, after status lands
   NameCards.setStatus(e.el,status);
-  if(status==='avail'&&!wasAvail){
-    availShown++;
-  }
-  updateStatusLine();
+  e.el.dataset.status=status;
+  resortRenderedTranche(e.el); // R-087 late avail never strands below taken
+  updateStatusLine(); // counts derived from badges (syncCountsFromDom)
   if(status==='avail'&&!wasAvail){
     if($('more-row').classList.contains('on'))showMoreRow();
   }
-  e.el.dataset.status=status; // badge/count only; order frozen (R-076)
+}
+function syncCountsFromDom(){
+  // R-087 SINGLE SOURCE OF TRUTH: header/footer counts are derived
+  // from the rendered cards' badges, never from increment counters
+  // (background RDAP mutation made header 17 vs badges 18).
+  if(view!=='results')return;
+  const cards=[...$('results').querySelectorAll('.mcard')].filter(c=>!c.dataset.dismissed);
+  totalShown=cards.length;
+  availShown=cards.filter(c=>c.dataset.status==='avail'&&c.querySelector('.m-badge.avail')).length;
+  unknownShown=pendingChecks.size;
+}
+function resortRenderedTranche(el){
+  // R-087 monotonic safety net: if a late resolution breaks
+  // avail>unknown>taken order inside its own tranche, restore it
+  // (other tranches and scroll position untouched).
+  try{
+    const box=$('results'); if(!box||!el.isConnected)return;
+    const tranche=el.dataset.tranche;
+    const cards=[...box.querySelectorAll('.mcard')].filter(c=>c.dataset.tranche===tranche&&!c.dataset.dismissed);
+    if(cards.length<2)return;
+    const rank=c=>c.dataset.status==='avail'?2:c.dataset.status==='taken'?0:1;
+    const sorted=[...cards].sort((a,b)=>rank(b)-rank(a)||compositeOf(b)-compositeOf(a));
+    if(sorted.every((c,i)=>c===cards[i]))return;
+    const first=cards[0];
+    withScrollAnchor(box,()=>{
+      const frag=document.createDocumentFragment();
+      sorted.forEach(c=>frag.appendChild(c));
+      box.insertBefore(frag,first);
+    });
+  }catch(e){}
 }
 function updateStatusLine(){
   if(view!=='results')return;
   $('rtitle').textContent='Your name ideas';
-  unknownShown=pendingChecks.size;
+  syncCountsFromDom();
   let msg=`${totalShown} names · best fits first, available .coms first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''}`;
   if(improving)msg+=' · improving more options…';
   if(aiDown)msg+=' · Live AI is busy right now — showing instant ideas, domain checks still live';
@@ -1044,7 +1207,7 @@ function updateStatusLine(){
   if($('more-row').classList.contains('on'))refreshMoreNote();
 }
 function refreshMoreNote(){
-  unknownShown=pendingChecks.size;
+  syncCountsFromDom();
   // R-081 copy: "Keep scrolling" contradicted the auto-load pause.
   const tail=scrollGate.paused?' Auto-loading paused — generate more when you are ready:':' Scroll for more, or generate more:';
   $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}.${tail}`;
@@ -1087,7 +1250,7 @@ async function startGenerate(){
   hasGenerated=true;
   const token=++genToken;
   view='results'; syncSeg(); stashedResults=null;
-  seen=new Set(); renderedSet=new Set(); improving=false; batchesLoaded=0; totalShown=0; availShown=0; unknownShown=0; pendingChecks=new Map(); resolveQueue=[]; resolveQueued.clear();
+  seen=new Set(); renderedSet=new Set(); renderedMap=new Map(); improving=false; batchesLoaded=0; totalShown=0; availShown=0; unknownShown=0; pendingChecks=new Map(); resolveQueue=[]; resolveQueued.clear();
   autoTranches=0; scrollGate={baseline:window.scrollY,armed:false,paused:false};
   briefHash=briefHashOf(keywords(),$('desc').value,style);
   disliked=dislikedByBrief.get(briefHash)||new Set(); dislikedByBrief.set(briefHash,disliked);
@@ -1218,7 +1381,7 @@ function cardOpts(index){
   return {index,
     isSaved:n=>saved.includes(n),
     onToggleSave:(name,el)=>toggleSave(name,el),
-    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());if(el.dataset.status==='avail')availShown=Math.max(0,availShown-1);else{pendingDone(pendingChecks,genToken+':'+cleanOf(name));unknownShown=pendingChecks.size;}el.remove();totalShown=Math.max(0,totalShown-1);updateStatusLine();},
+    onDislike:(name,el)=>{el.dataset.dismissed='1';disliked.add(name.toLowerCase());pendingDone(pendingChecks,genToken+':'+cleanOf(name));renderedMap.delete(cleanOf(name));el.remove();updateStatusLine();}, // R-087 counts from DOM
     onInfo:(name,item)=>openModal(item),
     onDomains:(name,item)=>openModal(item,true),
   };
