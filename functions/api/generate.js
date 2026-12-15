@@ -951,9 +951,9 @@ export async function onRequestPost({ request, env }) {
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant|dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()); // R-092 dental joins low-supply
-    const poolTarget = count <= 12 ? 80 : 180; // R-093 availability-first: 160-200 candidate pool, RDAP-checked before reveal (server best-43 + frontend parallel batches)
+    const poolTarget = count <= 12 ? 80 : 128; // R-093 availability-first pool (180 target measured: models over-return, 4x45 output pushed tech server to 7.9s with 1/4 calls landed — 4x32 keeps reveal gate)
     const perCall = Math.ceil(poolTarget / calls);
-    const maxTokens = perCall * 24 + 400; // R-093 reasoning headroom kept
+    const maxTokens = perCall * 18 + 350; // R-093 output cap forces concise name lists (latency)
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
     // R-089 cost reset: concise prompt (~half the input tokens of R-088).
     // Every rule that measurably mattered is kept in short form; the
@@ -1025,9 +1025,9 @@ export async function onRequestPost({ request, env }) {
         const attemptElapsed = Date.now() - attemptStart;
         if (done.length === calls) break;
         if (okCount >= calls) break;
-        if (okCount >= 3 && attemptElapsed >= 2500) break; // R-093 three angle batches = usable 135-name pool; do not wait for straggler
-        if (okCount >= 2 && attemptElapsed >= 5000) break;  // two batches beat a long wait (reveal <=8s gate)
-        if (okCount >= 1 && attemptElapsed >= 7000) break;
+        if (okCount >= 3 && attemptElapsed >= 2200) break; // R-093 three angle batches = usable pool; do not wait for straggler
+        if (okCount >= 2 && attemptElapsed >= 3500) break;  // two batches beat a long wait (reveal <=8s gate)
+        if (okCount >= 1 && attemptElapsed >= 5500) break;
         if (okCount === 0 && a < attempts.length - 1 && attemptElapsed >= 9000) break; // dead model -> fallback
         if (okCount === 0 && Date.now() - t0 >= 16000) break; // fail fast, never wedge
         await Promise.race([Promise.allSettled(pending), sleep(200)]);
@@ -1155,7 +1155,7 @@ export async function onRequestPost({ request, env }) {
     try {
       const critPool = [...candidates].filter(c=>c._status==="avail"&&!c._risk&&!c._negative&&!c._soup&&!c._trunc)
         .sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,30); // R-093 critique ONLY available top-30, never promotes taken
-      if (critPool.length >= 8 && Date.now() - t0 < 6000) { // R-093 always critique available supply (generation lands ~5s; 1.5s race keeps reveal gate)
+      if (critPool.length >= 8 && Date.now() - t0 < 5000) { // R-093 always critique available supply (generation lands ~5s; 1.5s race keeps reveal gate)
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
@@ -1164,7 +1164,7 @@ export async function onRequestPost({ request, env }) {
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(1500).then(()=>{ throw new Error("critique timeout"); }), // R-093 1.5s critique race inside reveal gate
+          sleep(1200).then(()=>{ throw new Error("critique timeout"); }), // R-093 1.2s critique race inside reveal gate
         ]);
         let applied = 0;
         for (const s of scores) {
