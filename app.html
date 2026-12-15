@@ -4,7 +4,7 @@
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-F5JHV3Q32R"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=77"></head>
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=78"></head>
 <body>
 <header><div class="nav"><a class="logo" href="index.html" aria-label="NameLama home"><img class="logo-img" src="/brand/logo" alt="NameLama" width="660" height="123"></a>
 <nav class="app-nav"><span class="app-home"><a href="index.html">Home</a> &nbsp;·&nbsp; </span><a href="#saved" onclick="showSaved();return false">Saved names</a> &nbsp;·&nbsp; <a href="domain-search.html">Domain search</a></nav></div></header>
@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=77"></script>
-<script src="cards.js?v=77"></script>
+<script src="generator.js?v=78"></script>
+<script src="cards.js?v=78"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -638,7 +638,8 @@ function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
   // R-087 second-clause weight mirrors server composite.
   const second=(Array.isArray(n.secondAttrs)&&n.secondAttrs.length)?6:0;
-  return base+(n.domainStatus==='avail'?18:n.domainStatus==='taken'?0:5)+second;
+  const brand=(typeof n.brand==='number')?(n.brand-5)*0.8:0; // R-093 deterministic brand score mirror
+  return base+(n.domainStatus==='avail'?18:n.domainStatus==='taken'?0:5)+second+brand;
 }
 function hasSecondAttr(n){
   if(Array.isArray(n.secondAttrs)&&n.secondAttrs.length)return true;
@@ -961,7 +962,7 @@ async function aiRescue(token,manual){
   // additional appended tranche; rendered count is monotonic.
   fallbackShown=false;
   mergePool(names);
-  await resolvePoolUnknowns(token,120,1500);
+  await resolvePoolUnknowns(token,180,1500);
   if(token===genToken&&!cancelledTokens.has(token)&&view==='results'){
     await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH);
   }
@@ -1009,7 +1010,7 @@ async function backgroundImprove(token,availTarget){
     syncCountsFromDom();
     if(availShown>=availTarget)return;
     // 1) Free supply first: resolve queued unknowns, append avail.
-    await resolvePoolUnknowns(token,120,4000,availTarget-availShown);
+    await resolvePoolUnknowns(token,180,4000,availTarget-availShown);
     if(token!==genToken||cancelledTokens.has(token))return;
     appendAvailable(token,availTarget);
     syncCountsFromDom();
@@ -1018,7 +1019,7 @@ async function backgroundImprove(token,availTarget){
     if(fetchCount>=MAX_FETCHES||aiDown)return;
     const added=await fetchAndMerge(token);
     if(token!==genToken||cancelledTokens.has(token))return;
-    await resolvePoolUnknowns(token,120,4000,availTarget-availShown);
+    await resolvePoolUnknowns(token,180,4000,availTarget-availShown);
     appendAvailable(token,availTarget);
     if(!added&&aiDown)scheduleAiRescue(token);
   }catch(e){/* rendered tranche untouched whatever happens */}
@@ -1049,7 +1050,7 @@ async function nextBatch(token){
     const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
     if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
       setLoadStatus('Checking .com availability across the full pool…');
-      await resolvePoolUnknowns(token,120,1200); // R-090 latency box // R-086
+      await resolvePoolUnknowns(token,180,1600,12); // R-093 whole-pool resolve, early-exit at 12 clean avail
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
@@ -1058,7 +1059,7 @@ async function nextBatch(token){
       await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       const left=Math.max(400,9000-(Date.now()-revealStart));
-      await resolvePoolUnknowns(token,120,Math.min(1200,left));
+      await resolvePoolUnknowns(token,180,Math.min(1200,left));
       preview=selectTranche(BATCH);
     }
     // R-087: resolve the preview's own unknowns, then reveal
@@ -1082,7 +1083,7 @@ async function nextBatch(token){
       while(revealed<BATCH&&guard++<3&&fetchCount<MAX_FETCHES&&token===genToken&&!cancelledTokens.has(token)&&Date.now()-revealStart<8000){ // R-090 top-up must not block reveal past ~10s; backgroundImprove fills queue
         setLoadStatus('Finding more names to complete your set…');
         await fetchAndMerge(token);
-        await resolvePoolUnknowns(token,120,1200); // R-090 latency box
+        await resolvePoolUnknowns(token,180,1200); // R-090 latency box
         const kp=selectTranche(BATCH-revealed,true);
         const more=await revealTranche(token,BATCH-revealed,kp.length>=BATCH-revealed,false);
         if(more<=0)break;

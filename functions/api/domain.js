@@ -14,13 +14,31 @@ export async function onRequestGet({ request }) {
   if (!names.length) return Response.json({ error: "name required" }, { status: 400 });
   async function check(name, tld) {
     const domain = `${name}.${tld}`;
+    // R-093 RDAP cache (1h, avail/taken only): whole-pool resolution
+    // repeats candidates across sessions; cached answers cost no
+    // registry subrequest. Unknown is never cached.
+    let cacheReq = null;
+    try {
+      if (typeof caches !== "undefined") {
+        cacheReq = new Request("https://cache.namelama.invalid/rdap/" + domain);
+        const hit = await caches.default.match(cacheReq);
+        if (hit) {
+          const st = (await hit.text()).trim();
+          if (st === "avail") return { name, domain, status: "avail", label: "Likely available" };
+          if (st === "taken") return { name, domain, status: "taken", label: "Registered" };
+        }
+      }
+    } catch { cacheReq = null; }
     const endpoint = (tld === "com" || tld === "net")
       ? `https://rdap.verisign.com/${tld}/v1/domain/${domain}`
       : `https://rdap.org/domain/${domain}`;
     try {
       const r = await fetch(endpoint, { redirect: "follow", signal: AbortSignal.timeout(6000), headers: { Accept: "application/rdap+json" } });
-      if (r.status === 404) return { name, domain, status: "avail", label: "Likely available" };
-      if (r.ok) return { name, domain, status: "taken", label: "Registered" };
+      const st = r.status === 404 ? "avail" : r.ok ? "taken" : null;
+      if (st) {
+        if (cacheReq) { try { await caches.default.put(cacheReq, new Response(st, { headers: { "Cache-Control": "public, max-age=3600" } })); } catch {} }
+        return { name, domain, status: st, label: st === "avail" ? "Likely available" : "Registered" };
+      }
     } catch { /* fall through */ }
     return { name, domain, status: "unknown", label: "Check at registrar" };
   }

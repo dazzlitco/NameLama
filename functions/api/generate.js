@@ -203,14 +203,14 @@ async function callCritique(provider, model, brief, attrLines, names) {
   let raw = "";
   if (provider.format === "anthropic") {
     const res = await fetch(provider.url, { method:"POST", signal, headers:{ "Content-Type":"application/json", "x-api-key":provider.key, "anthropic-version":"2023-06-01" },
-      body: JSON.stringify({ model, max_tokens:260, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
+      body: JSON.stringify({ model, max_tokens:420, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
     if (!res.ok) throw new Error("critique " + res.status);
     const data = await res.json();
     raw = (data.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("");
   } else {
     const headers = { "Content-Type":"application/json", Authorization:`Bearer ${provider.key}` };
     if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
-    const payload = { model, temperature:0.2, max_tokens:260, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
+    const payload = { model, temperature:0.2, max_tokens:420, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
     if (provider.name === "openrouter") payload.reasoning = { effort:"low", exclude:true };
     const res = await fetch(provider.url, { method:"POST", signal, headers, body: JSON.stringify(payload) });
     if (!res.ok) throw new Error("critique " + res.status);
@@ -303,11 +303,24 @@ function avoidPrompt(avoid) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function checkCom(label) {
+  // R-093 RDAP cache (1h, avail/taken only): repeat briefs and
+  // cross-session candidates cost no registry subrequest.
+  let cacheReq = null;
+  try {
+    if (typeof caches !== "undefined") {
+      cacheReq = new Request("https://cache.namelama.invalid/rdap/" + label + ".com");
+      const hit = await caches.default.match(cacheReq);
+      if (hit) { const st = (await hit.text()).trim(); if (st === "avail" || st === "taken") return st; }
+    }
+  } catch { cacheReq = null; }
   const work = (async () => {
     try {
       const r = await fetch(`https://rdap.verisign.com/com/v1/domain/${label}.com`, { signal: AbortSignal.timeout(2500), headers: { Accept: "application/rdap+json" } });
-      if (r.status === 404) return "avail";
-      if (r.ok) return "taken";
+      const st = r.status === 404 ? "avail" : r.ok ? "taken" : "unknown";
+      if (cacheReq && st !== "unknown") {
+        try { await caches.default.put(cacheReq, new Response(st, { headers: { "Cache-Control": "public, max-age=3600" } })); } catch {}
+      }
+      return st;
     } catch { /* unknown */ }
     return "unknown";
   })();
@@ -691,7 +704,43 @@ function notePattern(c, counts) {
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
 const AVAIL_BONUS = { avail: 18, unknown: 5, taken: 0 }; // R-081: availability enters rank within fit bands // R-080: availability must not outrank fit (Painlume/Threfton/Supvizio led tranches) // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
-function baseScore(c) { return c._fit - c._qualityPenalty + (c._critAdj || 0); } // R-082 critique adjustment folded in so frontend score inherits rerank
+// R-093 deterministic brand score (0-10): say-it-once phonetics,
+// vowel balance, cluster weight, length sweet spot, ending quality.
+// Awkward coinages die by score, not prompt hope. Neutral = 5.
+function brandScore(clean) {
+  const s = String(clean || "");
+  if (!s) return 0;
+  let sc = 4.2;
+  const vowels = (s.match(/[aeiou]/g) || []).length;
+  const ratio = vowels / s.length;
+  if (ratio >= 0.34 && ratio <= 0.52) sc += 1.2;
+  else if (ratio >= 0.28 && ratio <= 0.6) sc += 0.5;
+  else sc -= 1.6;
+  const syl = (s.match(/[aeiouy]+/g) || []).length;
+  if (syl === 2 || syl === 3) sc += 0.9;
+  else if (syl === 1 && s.length >= 4) sc += 0.2;
+  else if (syl >= 5) sc -= 1.4;
+  if (s.length >= 5 && s.length <= 9) sc += 1;
+  else if (s.length === 4 || s.length === 10) sc += 0.3;
+  else if (s.length >= 13) sc -= 1.8;
+  else sc -= 0.8;
+  const runs = s.match(/[bcdfghjklmnpqrstvwxz]+/g) || [];
+  const maxRun = runs.reduce((a, r) => Math.max(a, r.length), 0);
+  if (maxRun <= 2) sc += 0.6; else if (maxRun === 3) sc -= 0.8; else sc -= 2.2;
+  if (/[aeiou]{3,}/.test(s)) sc -= 1.2;
+  if (/(.)\1/.test(s)) sc -= 0.8;                    // double letters drag (Kafferie)
+  if (/(.)\1\1/.test(s)) sc -= 2;
+  if (/[aeiou]$/.test(s)) sc += 0.3;
+  if (/ie$/.test(s)) sc -= 0.9;                       // cutesy -ie ending
+  if (/ly$/.test(s)) sc -= 1.1;                       // generic SaaS -ly (Auswerly)
+  if (/[bcdfghjklmnpqrstvwxz]{2,}$/.test(s)) sc -= 0.9;
+  if (/[zqxvj]/.test(s)) sc += 0.2;
+  if (/[zqxvj][bcdfgjklmnpqrstvwxz]|[bcdfghjklmnpqrstvwxz][zqxj]/.test(s)) sc -= 1.4;
+  if (/y[bcdfghjklmnpqrstvwxz]$/.test(s)) sc -= 3;    // Unbusyd dropped-vowel shape
+  if (/(brake|tail|hand|error|fail|dead|pain|crusty|roster)/.test(s)) sc -= 2.2; // semantic drip morphemes (Celebrake/Crustail)
+  return Math.max(0, Math.min(10, Math.round(sc * 10) / 10));
+}
+function baseScore(c) { return c._fit - c._qualityPenalty + (c._critAdj || 0) + (((c._brand != null ? c._brand : 5) - 5) * 0.8); } // R-082 critique + R-093 brand score folded in so frontend score inherits rerank
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0) + Math.min(c._attrCount || 0, 3) * 1.5 + ((c._secondAttrGroups||[]).length ? 6 : 0); } // R-081 attribute credit + R-087 second-clause weight
 // Tiered ranking (R-077): clean available names dominate the first
 // tranche; unknown next; taken only fill. Soup/trademark/truncated
@@ -771,28 +820,34 @@ function nearDupe(a, b) {
 }
 // Per-call creative angle so parallel calls don't converge — every angle is
 // anchored to the brief (R-056); no angle may trade relevance for novelty.
-const ANGLES = [
-  "Angle for this batch: root blends — build names by blending or truncating meaningful words from the brief (keywords, description, industry terms, customer benefits) into fresh coined words.",
-  "Angle for this batch: evocative metaphor — names drawn from imagery, feelings and outcomes in this business's world; a customer should sense what it does or how it feels.",
-  "Angle for this batch: premium and confident — polished, established-feeling names still rooted in this brief's vocabulary and connotations.",
+const ANGLES = [ // R-093 structural v2: four naming angles, one per parallel call
+  "Angle for this batch: METAPHOR — names drawn from imagery, feelings and outcomes in this business's world; a customer should sense what it does or how it feels, coined or fused distinctively.",
+  "Angle for this batch: MORPHEME BLEND — blend or truncate meaningful words from the brief (keywords, description, industry terms, customer benefits) into fresh coined words with syllable overlap.",
+  "Angle for this batch: EVOCATIVE — vivid image or feeling from the customer's world fused with one brief cue; premium/confident where the brief's tone asks for it, never a plain dictionary word alone.",
+  "Angle for this batch: INVENTED SOUND — short coined names built for sound first (2-3 syllables, say-it-once, spellable after one hearing) with a subtle echo of a brief root or feeling; distinctive letter combination, never letter soup.",
 ];
 const PHRASE_ANGLES = [
   "Angle for this batch: verb-led phrases — two or three separate words with energy, like Swoon & Marry or Dollar Shave Club.",
   "Angle for this batch: image-led phrases — two or three separate words pairing a vivid image with the customer outcome.",
   "Angle for this batch: promise-led phrases — two or three separate words that state the feeling or result this business sells.",
+  "Angle for this batch: audience-led phrases — two or three separate words naming who it is for and what changes for them.",
 ];
 const COMPOUND_ANGLES = [
   "Angle for this batch: benefit compounds — fuse a brief root with an unexpected benefit or image word into one word.",
   "Angle for this batch: metaphor compounds — fuse a brief root with a vivid metaphor word into one word.",
   "Angle for this batch: compressed compounds — truncate and fuse two meaningful brief words into one short ownable word.",
+  "Angle for this batch: sound-led compounds — fuse a brief root with a word chosen for its sound and image, one ownable word.",
 ];
 const SATURATED_RE = /\b(tech|software|saas|app|apps|ai|data|digital|platform|fintech|crypto|cloud|automation|analytics|cybersecurity|devtools|api|ml|machine learning|startup software)\b/i;
-const FEWSHOT = {
-  evocative: "Worked examples of the standard: two REAL English words fused in an unexpected pairing, or a coined-evokative twist — instantly picturable AND tone-matched to the brief attributes. Premium/minimalist clothing pattern: NomadGrey, AtelierSlate, QuietWardrobe, StillDrape (restraint + garment cue, young-professional and timeless, gender-neutral unless the brief says menswear/womenswear; NOT nature clichés, NOT plain dictionary/tailoring terms like Sartorial/Selvage/Gabardine/Inseam, NOT menswear-coded suiting vocabulary). Warm bakery pattern: HearthCrumb, GoldenWhisk. Invented suffixes (-vo, -ure, -ora, -ia, -elle, -oro, -aire, -voir, -lume) are failures in this style.",
-  brandable: "Worked examples of the standard: coined names (6-10 letters) from brief morphemes — dental pattern: Mendenta, Molarine (root + natural ending); coffee pattern: Mochaire, Brewlume; tech-support pattern: Resolva is taken-style, aim for distinctive compressions of resolve/answer/relief roots. Two-word compounds (EmberSolve, CoveAnswer) are STYLE FAILURES here — that is Evocative, not Brandable.",
-  compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word, tone-matched to the attributes — both halves meaningful, neither half a generic suffix, neither half a nature-template word unless the brief is outdoors.",
-  phrase: "Worked examples of the standard: Swoon & Marry, Dollar Shave Club pattern — two or three real words with a promise or image, sayable in conversation.",
-  auto: "Worked examples of the standard: mostly short coined morpheme blends, some tone-matched evocative fusions, a few compounds — every name picturable, spellable after one hearing, and mapped to a brief attribute.",
+const FEWSHOT = { // R-093 curated exemplars per style: pattern standard, never copy these names
+  brandable: "Exemplar standard (pattern only, do not copy): coined 6-10 letters from brief morphemes with syllable overlap — Spotify/Zillow/Kodak shape; dental: Mendenta, Molarine; coffee: Cremawell, Roastling; tech-support: distinctive compressions of resolve/answer/relief. Two-word compounds are style failures here.",
+  evocative: "Exemplar standard (pattern only, do not copy): two real words fused unexpectedly or coined-evokative, instantly picturable, tone-matched — premium clothing: NomadGrey, QuietWardrobe, StillDrape; warm bakery: HearthCrumb, GoldenWhisk. Plain dictionary/trade terms (Sartorial/Selvage/Inseam) and invented suffixes (-vo/-ora/-ia/-elle/-lume) are failures.",
+  compound: "Exemplar standard (pattern only, do not copy): FedEx/Microsoft/Snapchat shape — brief root + unexpected concrete image fused in one word, both halves meaningful, neither a generic suffix or nature-template word.",
+  phrase: "Exemplar standard (pattern only, do not copy): Dollar Shave Club / Swoon & Marry shape — two or three real words carrying a promise or image, sayable in conversation.",
+  alternate: "Exemplar standard (pattern only, do not copy): Lyft/Fiverr/Flickr shape — a brief-connected real word respelled distinctively but still readable at first glance; no dropped-vowel misspellings (Unbusyd shape).",
+  nonenglish: "Exemplar standard (pattern only, do not copy): Toyota/Audi/Zara shape — a real foreign root whose meaning or sound suits the brief, pronounceable in English, not pseudo-foreign soup.",
+  realwords: "Exemplar standard (pattern only, do not copy): Apple/Amazon/Shell shape — a real dictionary word whose connotation fits this brief sideways, not a descriptive trade term.",
+  auto: "Exemplar standard (pattern only, do not copy): mostly short coined morpheme blends, some tone-matched evocative fusions, a few compounds — every name picturable, spellable after one hearing, mapped to a brief attribute.",
 };
 function angleFor(styleKey, i) {
   if (styleKey === "phrase") return PHRASE_ANGLES[i % PHRASE_ANGLES.length];
@@ -803,6 +858,7 @@ const SATURATED_ANGLES = [
   "Angle for this batch: distinctive outcome coinages ONLY — compress the brief's outcome roots (resolve, answer, relief, assist, instant, effortless) with uncommon letter combinations, 7-11 letters, single coined word. NO nature words (no ember/cove/dew/lark/meadow/fern), NO two-word compounds, no tech vocabulary (task/work/flow/plan/sync/cloud/data/app/soft), no Latin endings.",
   "Angle for this batch: distinctive coinages ONLY — unusual morpheme blends 8-12 letters with uncommon letter combinations, rooted in the brief's customer outcome. Banned roots: task, work, flow, plan, sync, clear, smart, pro, hub. Banned endings: -ent, -ence, -ari, -ory, -lith, -lyt, -ify, -vox, -vix, -ora, -a.",
   "Angle for this batch: audience-metaphor coinages — coined names carrying the audience/values attributes (ally, sidekick, relief, calm) fused with one brief cue root, 7-11 letters, single word. Nature-template words banned. If another SaaS could plausibly already use it, discard it.",
+  "Angle for this batch: invented-sound coinages — 7-10 letter coined names built for sound (2-3 syllables, uncommon letter combination) echoing delegation/relief/done-for-you without literal help/support/desk roots. Nature-template and dictionary words banned.",
 ];
 export async function onRequestPost({ request, env }) {
   const t0 = Date.now();
@@ -827,7 +883,7 @@ export async function onRequestPost({ request, env }) {
         const sonnet = pool.find(e => /claude-sonnet/.test(e.model));
         if (sonnet) picked = sonnet;
       }
-      diag.picked = picked.model;
+      diag.picked = picked.model; diag.architecture = 'v2-4angle-180pool';
       attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 3); // R-080: try whole pool before local fallback
       // R-079: when the code starter pool governs (AI_POOL unset), mini
       // is appended as a last-resort attempt only — reached solely if
@@ -890,14 +946,14 @@ export async function onRequestPost({ request, env }) {
     // far sooner than one giant call, and we never wait for the slowest
     // straggler once a usable pool has landed. Pool capped so model calls
     // + RDAP checks stay inside the subrequest budget.
-    const calls = 2; // R-089 cost reset: 2 calls/fetch (was 3); prompt trim + avail-first pool selection carry quality
+    const calls = 4; // R-093 structural v2: 4 angle calls (2 quality + 2 cheap volume)
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant|dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()); // R-092 dental joins low-supply
-    const poolTarget = count <= 12 ? 40 : (lowSupply ? 88 : 64); // R-092 low-supply pool 88 (2x44) tech/coffee/dental/bakery avail supply
+    const poolTarget = count <= 12 ? 80 : 180; // R-093 availability-first: 160-200 candidate pool, RDAP-checked before reveal (server best-43 + frontend parallel batches)
     const perCall = Math.ceil(poolTarget / calls);
-    const maxTokens = perCall * 28 + 350; // R-089 reasoning headroom kept, output budget cut
+    const maxTokens = perCall * 24 + 400; // R-093 reasoning headroom kept
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
     // R-089 cost reset: concise prompt (~half the input tokens of R-088).
     // Every rule that measurably mattered is kept in short form; the
@@ -948,12 +1004,18 @@ export async function onRequestPost({ request, env }) {
       diag.attempts.push(attemptDiag);
       const pending = states.map((st, i) => {
         const callStart = Date.now();
-        return callModel(entry.provider, entry.model, system, promptFor(i),
-          Math.min(1.15, Math.max(0.3, baseTemp + [0, 0.12, -0.08][i % 3] + (batchIndex % 3) * 0.04)), maxTokens)
+        // R-093 cheap volume: calls 3-4 (evocative/invented-sound
+        // angles) run on DeepSeek via the same OpenRouter key;
+        // calls 1-2 stay on the picked quality model (Sonnet).
+        const callModelSlug = (i >= 2 && entry.provider.name === "openrouter" && !/deepseek/.test(entry.model))
+          ? "deepseek/deepseek-chat" : entry.model;
+        st.model = callModelSlug;
+        return callModel(entry.provider, callModelSlug, system, promptFor(i),
+          Math.min(1.15, Math.max(0.3, baseTemp + [0, 0.12, -0.08, 0.06][i % 4] + (batchIndex % 3) * 0.04)), maxTokens)
           .then(v => { st.done = true; st.ok = true; st.value = v;
-                       attemptDiag.calls[i] = { ok: true, names: v.length, ms: Date.now() - callStart }; },
+                       attemptDiag.calls[i] = { ok: true, model: callModelSlug, names: v.length, ms: Date.now() - callStart }; },
                 e => { st.done = true; st.ok = false;
-                       attemptDiag.calls[i] = { ok: false, ms: Date.now() - callStart,
+                       attemptDiag.calls[i] = { ok: false, model: callModelSlug, ms: Date.now() - callStart,
                          error: String(e && e.message || e).slice(0, 240) }; });
       });
       callsMade += calls;
@@ -963,8 +1025,9 @@ export async function onRequestPost({ request, env }) {
         const attemptElapsed = Date.now() - attemptStart;
         if (done.length === calls) break;
         if (okCount >= calls) break;
-        if (okCount >= 2 && attemptElapsed >= 2200) break; // R-086 two batches = usable pool; do not wait for straggler
-        if (okCount >= 1 && attemptElapsed >= 4500) break;  // one good batch beats a long wait
+        if (okCount >= 3 && attemptElapsed >= 2500) break; // R-093 three angle batches = usable 135-name pool; do not wait for straggler
+        if (okCount >= 2 && attemptElapsed >= 5000) break;  // two batches beat a long wait (reveal <=8s gate)
+        if (okCount >= 1 && attemptElapsed >= 7000) break;
         if (okCount === 0 && a < attempts.length - 1 && attemptElapsed >= 9000) break; // dead model -> fallback
         if (okCount === 0 && Date.now() - t0 >= 16000) break; // fail fast, never wedge
         await Promise.race([Promise.allSettled(pending), sleep(200)]);
@@ -972,7 +1035,18 @@ export async function onRequestPost({ request, env }) {
       batches = states.filter(s => s.ok).map(s => s.value);
       attemptDiag.ms = Date.now() - attemptStart;
       attemptDiag.okCalls = batches.length;
-      if (batches.length) { usedEntry = entry; fallback = a > 0; break; }
+      if (batches.length) {
+        usedEntry = entry; fallback = a > 0;
+        // R-093 honest model tag: if only cheap-volume calls landed,
+        // the names are DeepSeek's — say so, never label them Sonnet.
+        const okModels = states.filter(s => s.ok).map(s => s.model);
+        if (!okModels.includes(entry.model) && okModels.length) {
+          usedEntry = { provider: entry.provider, model: okModels[0], weight: 0 };
+          fallback = true;
+        }
+        diag.modelsUsed = [...new Set(okModels)];
+        break;
+      }
     }
     if (!batches.length) {
       return Response.json({ error: "ai provider error", provider: attempts[0].provider.name, model: attempts[0].model, fallback: attempts.length > 1, diag }, { status: 502 });
@@ -1000,7 +1074,7 @@ export async function onRequestPost({ request, env }) {
     // Score every candidate, then spend RDAP checks deep into the pool:
     // best clean fit first, pattern-diverse, near-duplicates penalised so
     // checks cover genuinely different names (R-057).
-    const rdapBudget = Math.max(10, 48 - callsMade); // R-082: reserve 1 subrequest for critique call; calls+checks+critique <= 49
+    const rdapBudget = Math.max(10, 48 - callsMade - 1); // R-093: 4 calls + 43 RDAP + 1 critique <= 48 subrequests
     candidates.forEach(c => {
       c._fit = fitScore(c, words, b.style, attrs);
       c._tmpl = attrs.natureBrief ? [] : templateHits(c._clean);
@@ -1027,6 +1101,7 @@ export async function onRequestPost({ request, env }) {
       c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
       c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
       c._secondAttrGroups = (attrs.groups || []).map((g,gi)=>g.second && g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0); // R-087
+      c._brand = brandScore(c._clean); // R-093 deterministic brand score
       c._root = rootKey(c._clean, words);
       c._tail = tailKey(c._clean);
     });
@@ -1037,7 +1112,7 @@ export async function onRequestPost({ request, env }) {
       const literal = words.some(w => w.length >= 4 && c._clean.startsWith(w));
       const kwRootHit = words.some(w => w.length >= 4 && c._clean.startsWith(w.slice(0, 4)));
       const saturated = SATURATED_RE.test(words.join(" "));
-      c._checkScore = baseScore(c)
+      c._checkScore = baseScore(c) + (c._brand || 5) * 0.7 // R-093 RDAP checks favour brandable sound
         + (literal ? -10 : 4)
         + (kwRootHit ? -6 : 2)
         + (saturated && c._clean.length >= 9 ? 5 : saturated && c._clean.length <= 7 ? -8 : 0)
@@ -1078,17 +1153,18 @@ export async function onRequestPost({ request, env }) {
     // Latency guard 7s race; any failure keeps heuristic ranking.
     diag.critique = { attempted: false, ok: false };
     try {
-      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,12); // R-089 top12 cheap critique
-      if (critPool.length >= 8 && critPool.filter(c=>c._status==="avail"&&!c._risk&&!c._negative).length < 8 && Date.now() - t0 < 3000) { // R-089 critique only when avail supply weak
+      const critPool = [...candidates].filter(c=>c._status==="avail"&&!c._risk&&!c._negative&&!c._soup&&!c._trunc)
+        .sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,30); // R-093 critique ONLY available top-30, never promotes taken
+      if (critPool.length >= 8 && Date.now() - t0 < 4000) { // R-093 always critique available supply (relevance gate)
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
-          ? { provider, model: "deepseek/deepseek-chat" } : { provider, model }; // R-089 cheap critic
+          ? { provider, model: "anthropic/claude-sonnet-5.5" } : { provider, model }; // R-093 Sonnet critic, small output
         const scores = await Promise.race([
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(1500).then(()=>{ throw new Error("critique timeout"); }),
+          sleep(2000).then(()=>{ throw new Error("critique timeout"); }), // R-093 2s critique race inside reveal gate
         ]);
         let applied = 0;
         for (const s of scores) {
@@ -1266,9 +1342,9 @@ export async function onRequestPost({ request, env }) {
       critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 84); stats.batchIndex = batchIndex; // back-compat for older frontends
-    const out = candidates.slice(0, 84) // R-090 full checked pool
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed || c._negative ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [], secondAttrs: c._secondAttrGroups || [] }));
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 168); // R-093 full v2 pool to frontend RDAP batches stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 168) // R-093 full v2 pool (frontend resolves unknowns in parallel /api/domain batches)
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, brand: c._brand, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed || c._negative ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [], secondAttrs: c._secondAttrGroups || [] }));
     const payload = { source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, attributeMeta: (attrs.groups||[]).map(gr=>({line:gr.line,second:!!gr.second})), stats, diag };
     if (cacheKey) { try { await caches.default.put(cacheKey, new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" } })); } catch (e) {} }
     return Response.json(payload);
@@ -1277,3 +1353,5 @@ export async function onRequestPost({ request, env }) {
     return Response.json({ error: "ai provider error" }, { status: 502 });
   }
 }
+
+export const __test = { brandScore, ANGLES, FEWSHOT };
