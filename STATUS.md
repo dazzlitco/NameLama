@@ -1,3 +1,7 @@
+## Latest: R-091 round 14 wipe elimination (2026-12-15) — see RECORD_REGISTER R-091
+- Root cause: resortRenderedTranche fragment insertBefore(first-inside-fragment) threw, tranche detached 24->0 on late RDAP resort during improving. Fixed placeholder anchor + count restore; aiRescue append-only (never removes rendered); Available-only JS-driven syncAvailOnly (badge-normalised, explicit display), styles ?v=76 aligned. Coffee/tech sideways-supply prompt + plain-compound gate (code-only).
+- TEST zero AI spend: headless Chromium, all /api mocked — count monotonic 24->48->72 through resort/improving/rescue, toggle on shows only avail (7/24 low-avail, 39/72), originals survive. PASS. Assets ?v=76.
+
 ## Latest: R-090 round 13 wipe+supply fix (2026-12-15) — see RECORD_REGISTER R-090
 - Wipe guard (rescue renders replacement before removing fallback, >=12 or keep both; skeleton-only removal), crematory/funeral semantic screen, tech generic Autoserve/Resolvee ban + distinctive check-score, pool 80/64 in 2 calls, latency boxes cut (reveal <=10s target). Assets ?v=75, code e89e67c. Measured 6-fetch cap, see R-090.
 

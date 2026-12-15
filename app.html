@@ -4,7 +4,7 @@
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-F5JHV3Q32R"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=61"></head>
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=76"></head>
 <body>
 <header><div class="nav"><a class="logo" href="index.html" aria-label="NameLama home"><img class="logo-img" src="/brand/logo" alt="NameLama" width="660" height="123"></a>
 <nav class="app-nav"><span class="app-home"><a href="index.html">Home</a> &nbsp;·&nbsp; </span><a href="#saved" onclick="showSaved();return false">Saved names</a> &nbsp;·&nbsp; <a href="domain-search.html">Domain search</a></nav></div></header>
@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=75"></script>
-<script src="cards.js?v=75"></script>
+<script src="generator.js?v=76"></script>
+<script src="cards.js?v=76"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -871,7 +871,7 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
         // was the header-17-vs-badges-18 bug — update badge + counts
         // from the same source whenever a rendered name resolves.
         const rec=renderedMap.get(cleanOf(n.name));
-        if(rec&&rec.el.isConnected){NameCards.setStatus(rec.el,st);rec.el.dataset.status=st;syncCountsFromDom();updateStatusLine();resortRenderedTranche(rec.el);}}}
+        if(rec&&rec.el.isConnected){NameCards.setStatus(rec.el,st);rec.el.dataset.status=st;syncAvailOnly();syncCountsFromDom();updateStatusLine();resortRenderedTranche(rec.el);}}}
     }catch(e){/* unknowns stay unknown; top-up loop proceeds */}
   }));
   // R-086 progressive reveal: stop waiting as soon as >=12 clean
@@ -954,32 +954,15 @@ async function aiRescue(token,manual){
   try{names=await fetchBatch(token);}catch(e){aiCapacity=!!e.capacity;scheduleAiRescue(token);syncAiBusy();return;}
   if(!names||!names.length){scheduleAiRescue(token);return;}
   aiDown=false;aiCapacity=false;
-  // Replace the fallback tranche unless user saved/liked any of it.
-  const box=$('results');
-  const fb=[...box.querySelectorAll('.mcard')];
-  const fbNames=fb.map(c=>cleanOf((renderedMap.get([...renderedMap.keys()].find(k=>renderedMap.get(k).el===c))||{}).item?.name||''));
-  const userKept=[...saved,...liked].some(n=>fbNames.includes(cleanOf(n)));
-  if(!userKept&&batchesLoaded<=1&&fb.length){
-    // R-090 WIPE GUARD (dental tranche wiped to 0 by improving/rescue
-    // pass r12): render the AI replacement FIRST, appended after the
-    // fallback cards; only remove fallback cards once a non-empty,
-    // at-least-half-tranche replacement is actually on screen. Any
-    // failure keeps the old tranche — never an empty grid.
-    fallbackShown=false;
-    mergePool(names);
-    await resolvePoolUnknowns(token,120,1500);
-    const beforeShown=totalShown;
-    const revealed=await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH,false);
-    if(revealed>=Math.min(12,BATCH)&&totalShown>beforeShown){
-      const fbKeys=new Set(fbNames.filter(Boolean));
-      fb.forEach(c=>c.remove());
-      fbKeys.forEach(k=>{renderedSet.delete(k);renderedMap.delete(k);seen.delete(k);});
-      batchesLoaded=1;
-      syncCountsFromDom();
-    }
-    // else: keep both — appended AI names improve the set, no wipe.
-  }else{
-    fallbackShown=false;mergePool(names);backgroundImprove(token,8);
+  // R-091 APPEND-ONLY RESCUE: improving/rescue NEVER removes or
+  // replaces rendered cards (Chrome r13 improving wiped 24->0 in
+  // 3/5 sessions). AI names merge into the queue and reveal as an
+  // additional appended tranche; rendered count is monotonic.
+  fallbackShown=false;
+  mergePool(names);
+  await resolvePoolUnknowns(token,120,1500);
+  if(token===genToken&&!cancelledTokens.has(token)&&view==='results'){
+    await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH);
   }
   syncAiBusy();updateStatusLine();syncMoreBtn();
   if(view==='results')showMoreRow();
@@ -1137,10 +1120,10 @@ function renderBatch(list){
   const created=[];
   list=dedupeExactList(list).filter(item=>!renderedSet.has(cleanOf(item.name)));
   list.forEach((item,i)=>{
-    renderedSet.add(cleanOf(item.name));
     let el;
     try{el=NameCards.create(item,cardOpts(i));el.dataset.fit=fitOf(item);el.dataset.score=(typeof item.score==='number'?item.score:fitOf(item));if(item.soup)el.dataset.soup='1';if(item.risk)el.dataset.risk=item.risk;}
-    catch(e){return;} // skip a broken card, keep the batch alive
+    catch(e){return;} // skip a broken card, keep the batch alive (R-091: do not mark rendered on failure)
+    renderedSet.add(cleanOf(item.name));
     created.push([item,el]);
     el.dataset.tranche=String(batchesLoaded); // R-087 same-tranche resort scope
     renderedMap.set(cleanOf(item.name),{item,el});
@@ -1148,6 +1131,7 @@ function renderBatch(list){
   // R-076 append-stream: server order within batch, batches appended as
   // sections — displayed order never re-ranks under the user.
   for(const [item,el] of created){el.dataset.status=item.domainStatus||'unknown';box.appendChild(el);}
+  syncAvailOnly(); // R-091 JS filter state applied to new cards too
   syncCountsFromDom(); // R-087 header count = badge count, one source
   for(const [item,el] of created){
     // Unknown ("check") statuses — RDAP stragglers past the server soft
@@ -1231,6 +1215,7 @@ function applyResolved(e,status){
   poolQueue.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a)); // R-084 late checks re-sort unrevealed only, after status lands
   NameCards.setStatus(e.el,status);
   e.el.dataset.status=status;
+  syncAvailOnly(); // R-091 newly-available card must appear under toggle
   resortRenderedTranche(e.el); // R-087 late avail never strands below taken
   updateStatusLine(); // counts derived from badges (syncCountsFromDom)
   if(status==='avail'&&!wasAvail){
@@ -1259,13 +1244,45 @@ function resortRenderedTranche(el){
     const rank=c=>c.dataset.status==='avail'?2:c.dataset.status==='taken'?0:1;
     const sorted=[...cards].sort((a,b)=>rank(b)-rank(a)||compositeOf(b)-compositeOf(a));
     if(sorted.every((c,i)=>c===cards[i]))return;
-    const first=cards[0];
+    // R-091 ROOT-CAUSE WIPE FIX: the old code moved every tranche
+    // card into a fragment, then insertBefore(frag, first) where
+    // `first` was now INSIDE the fragment (not a box child) — that
+    // throws NotFoundError, the catch swallowed it, and the whole
+    // tranche stayed detached in the fragment: 24 -> 0. Anchor with
+    // a placeholder that stays in the box, and verify/restore count.
+    const beforeCount=box.querySelectorAll('.mcard').length;
+    const marker=document.createComment('resort-anchor');
+    box.insertBefore(marker,cards[0]);
     withScrollAnchor(box,()=>{
       const frag=document.createDocumentFragment();
       sorted.forEach(c=>frag.appendChild(c));
-      box.insertBefore(frag,first);
+      box.insertBefore(frag,marker);
+      marker.remove();
     });
+    if(box.querySelectorAll('.mcard').length<beforeCount){
+      // Belt-and-braces: never lose a rendered card to a re-sort.
+      sorted.forEach(c=>{if(!c.isConnected)box.appendChild(c);});
+    }
+    syncAvailOnly();
   }catch(e){}
+}
+function syncAvailOnly(){
+  // R-091: Available-only is JS-driven, not CSS-only. Chrome r13
+  // showed blank cards with available names present: status can
+  // live on the badge while dataset.status lags (background
+  // resolve paths), and the stylesheet was cache-versioned far
+  // behind the JS (styles ?v=61 vs scripts ?v=75). Normalise
+  // dataset.status from the badge, then set display explicitly —
+  // an available card can never be hidden by the toggle.
+  const box=$('results'); if(!box)return;
+  const on=!!($('avail-only')&&$('avail-only').checked);
+  box.classList.toggle('avail-only',on);
+  box.querySelectorAll('.mcard').forEach(c=>{
+    const badge=c.querySelector('.m-badge');
+    if(badge&&badge.classList.contains('avail'))c.dataset.status='avail';
+    else if(badge&&badge.classList.contains('taken')&&c.dataset.status!=='avail')c.dataset.status='taken';
+    c.style.display=(!on||c.dataset.status==='avail')?'':'none';
+  });
 }
 function updateStatusLine(){
   if(view!=='results')return;
@@ -1506,15 +1523,20 @@ function showResults(){
   if(view==='results')return;
   view='results'; syncSeg();
   $('empty').style.display='none';
-  const box=$('results'); box.innerHTML='';
+  const box=$('results');
+  // R-091: never innerHTML='' the results box. Remove only the
+  // saved-view cards currently shown, then restore the stashed
+  // rendered tranche untouched (append-only invariant).
+  [...box.children].forEach(c=>c.remove());
   if(stashedResults&&stashedResults.childNodes.length){
     box.appendChild(stashedResults); stashedResults=null;
+    syncAvailOnly();
     updateStatusLine(); showMoreRow();
   }else{
     $('rstatus').innerHTML='Walk the four quick steps above, then hit <b>Generate names</b>.';
   }
 }
-$('avail-only').onchange=e=>$('results').classList.toggle('avail-only',e.target.checked);
+$('avail-only').onchange=()=>syncAvailOnly(); // R-091 JS-driven filter
 
 /* ---------- more-info modal ---------- */
 const TM_LINKS=[

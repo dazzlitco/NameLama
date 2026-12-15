@@ -923,8 +923,8 @@ export async function onRequestPost({ request, env }) {
       FEWSHOT[b.style] || FEWSHOT.auto,
       `DIVERSITY: max 2 names share an opening root or first-3-letters, max 2 same tail, max 3 start with a keyword root; at least half approach sideways (metaphor/feeling/outcome), not keyword repetition.`,
       b.style === "phrase" ? `Every name exactly 2-3 separate words.` : "",
-      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED TECH: 80% distinctive coined single words 8-12 letters from outcome/audience roots with uncommon twists; no dictionary words, proper names, plain compounds, nature words, or -a/-ora/-ify/-vox/-vix/-ix/-ex endings. At least a third must carry AI/automation/SMB cues (autom/agent/synth/cogn/mind/pilot/instant or ally/crew/solo/indie/owner/shop) fused distinctively.` : "",
-      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE SATURATED: 70% distinctive 8-12 letter compressions/sideways warmth-pastry-ritual fusions; no Italianate suffix soup (-ina/-etta/-olo/-ello) unless Italian brief.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED TECH: 80% distinctive coined single words 8-12 letters from outcome/audience roots with uncommon twists; no dictionary words, proper names, plain compounds, nature words, or -a/-ora/-ify/-vox/-vix/-ix/-ex endings. At least half must NOT start with help/answer/reply/support/resolv/assist/chat/desk (registered namespace) — approach sideways via outcome, relief, delegation, calm, done-for-you or owner/crew roots. At least a third must carry AI/automation/SMB cues (autom/agent/synth/cogn/mind/pilot/instant or ally/crew/solo/indie/owner/shop) fused distinctively.` : "",
+      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE SATURATED: 70% distinctive 8-12 letter compressions/sideways warmth-pastry-ritual fusions; at least half must NOT start with brew/bean/caf/roast/cup/espresso (registered namespace) — use ritual, morning, neighbourhood, pastry, warmth and gathering roots fused sideways. No Italianate suffix soup (-ina/-etta/-olo/-ello) unless Italian brief.` : "",
       b.style === "compound" ? `Every name exactly one fused word with an unexpected second element.` : "",
       `No hyphens, numbers or accents. Reply ONLY a JSON array: ["NameOne","NameTwo"]`,
     ].filter(Boolean).join("\n");
@@ -1013,7 +1013,11 @@ export async function onRequestPost({ request, env }) {
       // brief are penalised + demoted, never checked first.
       c._bleed = foreignBleed(c._clean, words);
       if (c._bleed) c._qualityPenalty += 30;
-      c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && (saturatedFiller(c._clean)
+      // R-091 plain-compound segmentation: two plain English words
+      // fused (help+desk, brew+bean) are registered in saturated
+      // namespaces — demote so RDAP checks go to distinctive supply.
+      c._plainCompound = (() => { const cl=c._clean; for(let i=3;i<=cl.length-3;i++){ if(PLAIN_WORDS.has(cl.slice(0,i)) && PLAIN_WORDS.has(cl.slice(i))) return true; } return false; })();
+      c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && (saturatedFiller(c._clean) || c._plainCompound
         || /^(help|answer|support|assist|reply|ticket|calm|sidekick|ally|resolv|respond|chat|desk|care)(mate|bot|well|able|er|ly|desk|pal|ally|meet|kicker|us|ix|ify)?$/.test(c._clean)
         || /(mate|bot|well|able|meet|kicker)$/.test(c._clean) && c._clean.length <= 11); // R-085 English-compound SaaS filler (Sidekicker/Helpmeet/Unburden)
       c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
@@ -1042,6 +1046,8 @@ export async function onRequestPost({ request, env }) {
         + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
         + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-084 spend checks on distinctive supply
+        + (lowSupply && c._plainCompound ? -18 : 0) // R-091 plain compounds rarely available in coffee/tech
+        + (lowSupply && !c._plainCompound && !literal && c._clean.length >= 8 ? 5 : 0) // R-091 sideways distinctive supply earns checks
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
     const checkOrder = greedyOrder(candidates, c => c._checkScore);
