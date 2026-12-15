@@ -162,23 +162,24 @@ function pickFromPool(pool, sessionId) {
   return pool[pool.length - 1];
 }
 function resolvePool(env) {
-  // Usable entries [{provider:{...}, model, weight}], or null for legacy.
+  // {entries:[{provider,model,weight}], source:"env"|"code"} or null (legacy).
   const parsed = parsePool(env.AI_POOL);
-  let entries;
+  let entries, source;
   if (parsed === null) {
+    source = "code";
     // Starter pool only when it can actually run and the owner hasn't
     // forced a different provider; otherwise legacy behaviour.
     const forced = (env.AI_PROVIDER || "").toLowerCase();
     if (forced && forced !== "openrouter") return null;
     entries = STARTER_POOL;
-  } else entries = parsed;
+  } else { entries = parsed; source = "env"; }
   const usable = [];
   for (const e of entries) {
     const p = PROVIDERS[e.provider];
     const key = p && keyOf(env, p);
     if (key) usable.push({ provider: { name: e.provider, ...p, key }, model: e.model, weight: e.weight });
   }
-  return usable.length ? usable : null;
+  return usable.length ? { entries: usable, source } : null;
 }
 const PROVIDER_TIMEOUT_MS = 18000; // hard cap per model call — never hang
 async function callModel(provider, model, system, prompt, temperature, maxTokens) {
@@ -193,8 +194,19 @@ async function callModel(provider, model, system, prompt, temperature, maxTokens
     res = await fetch(provider.url, { method: "POST", signal, headers,
       body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }) });
   }
-  if (!res.ok) throw new Error("provider " + res.status);
+  if (!res.ok) {
+    // Sanitized provider error detail for diagnostics (R-080): status +
+    // provider error message only, truncated, never keys/headers.
+    let detail = "";
+    try { const e = await res.json(); detail = String(e?.error?.message || e?.message || "").slice(0, 220); } catch {}
+    const err = new Error("provider " + res.status + (detail ? ": " + detail : ""));
+    err.status = res.status; throw err;
+  }
   const data = await res.json();
+  if (data && data.error) { // OpenRouter can return 200 with an error object
+    const err = new Error("provider error: " + String(data.error.message || data.error.code || "").slice(0, 220));
+    err.status = data.error.code || 200; throw err;
+  }
   const raw = provider.format === "anthropic"
     ? (data.content || []).filter(x => x.type === "text").map(x => x.text).join("")
     : (data.choices?.[0]?.message?.content || "");
@@ -588,10 +600,15 @@ export async function onRequestPost({ request, env }) {
     try { b = await request.json(); } catch { return Response.json({ error: "bad json" }, { status: 400 }); }
     // Rotation (R-058): session-sticky weighted pick, next pool entry as
     // the single fallback. Legacy single-model when no pool resolves.
-    const pool = resolvePool(env);
+    const resolved = resolvePool(env);
+    const pool = resolved ? resolved.entries : null;
+    const diag = { poolSource: resolved ? resolved.source : "legacy",
+      pool: pool ? pool.map(e => ({ model: e.model, weight: e.weight })) : [],
+      picked: null, attempts: [] };
     let attempts;
     if (pool) {
       const picked = pickFromPool(pool, b.session);
+      diag.picked = picked.model;
       attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 2);
       // R-079: when the code starter pool governs (AI_POOL unset), mini
       // is appended as a last-resort attempt only — reached solely if
@@ -686,11 +703,18 @@ export async function onRequestPost({ request, env }) {
       const entry = attempts[a];
       const attemptStart = Date.now();
       const states = Array.from({ length: calls }, () => ({ done: false, ok: false, value: null }));
-      const pending = states.map((st, i) =>
-        callModel(entry.provider, entry.model, system, promptFor(i),
+      const attemptDiag = { model: entry.model, calls: [] };
+      diag.attempts.push(attemptDiag);
+      const pending = states.map((st, i) => {
+        const callStart = Date.now();
+        return callModel(entry.provider, entry.model, system, promptFor(i),
           Math.min(1.15, Math.max(0.3, baseTemp + [0, 0.12, -0.08][i % 3] + (batchIndex % 3) * 0.04)), maxTokens)
-          .then(v => { st.done = true; st.ok = true; st.value = v; },
-                () => { st.done = true; st.ok = false; }));
+          .then(v => { st.done = true; st.ok = true; st.value = v;
+                       attemptDiag.calls[i] = { ok: true, names: v.length, ms: Date.now() - callStart }; },
+                e => { st.done = true; st.ok = false;
+                       attemptDiag.calls[i] = { ok: false, ms: Date.now() - callStart,
+                         error: String(e && e.message || e).slice(0, 240) }; });
+      });
       callsMade += calls;
       for (;;) {
         const done = states.filter(s => s.done);
@@ -704,10 +728,12 @@ export async function onRequestPost({ request, env }) {
         await Promise.race([Promise.allSettled(pending), sleep(200)]);
       }
       batches = states.filter(s => s.ok).map(s => s.value);
+      attemptDiag.ms = Date.now() - attemptStart;
+      attemptDiag.okCalls = batches.length;
       if (batches.length) { usedEntry = entry; fallback = a > 0; break; }
     }
     if (!batches.length) {
-      return Response.json({ error: "ai provider error", provider: attempts[0].provider.name, model: attempts[0].model, fallback: attempts.length > 1 }, { status: 502 });
+      return Response.json({ error: "ai provider error", provider: attempts[0].provider.name, model: attempts[0].model, fallback: attempts.length > 1, diag }, { status: 502 });
     }
     const provider = usedEntry.provider, model = usedEntry.model;
     // Merge + dedupe + filter.
@@ -829,7 +855,7 @@ export async function onRequestPost({ request, env }) {
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}) }));
-    return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats });
+    return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats, diag });
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
     return Response.json({ error: "ai provider error" }, { status: 502 });
