@@ -191,24 +191,24 @@ async function callCritique(provider, model, brief, attrLines, names) {
   const prompt = [
     "Brief: " + brief,
     attrLines.length ? "Attributes that MUST be reflected (including second-clause ones): " + attrLines.join(" | ") : "",
-    "Score each candidate name 1-5 for: r=relevance to THIS brief (all attributes, not just keywords), a=attractiveness a founder would choose, p=pronounceability/spellability.",
-    "Flag f: 'soup' (letter-soup/fashionable invented ending), 'off' (off-brief or attribute drift, e.g. celebration words when brief is not celebration), 'tm' (sounds like an existing famous brand/company), or '' if clean.",
+    "Score each candidate 1-5: relevance to THIS brief (all attributes), attractiveness a founder would choose, pronounceability/spellability.",
+    "Flag: 1=soup letter-soup/invented ending, 2=off-brief/attribute drift (e.g. celebration words when brief is not celebration), 3=existing famous brand soundalike, 0=clean.",
     "A name that could suit an unrelated business gets r<=2. Long clunky compounds get a<=2. Existing-brand soundalikes get f='tm'.",
     "Candidates: " + names.map((n,i)=>i+":"+n).join(", "),
-    'Reply ONLY: [{"i":0,"r":4,"a":4,"p":5,"f":""},...] for every index.',
+    "Reply ONLY compact tuples [index,relevance,attractiveness,pronounceability,flag] for every index: [[0,4,4,5,0],[1,2,3,4,1]]", 
   ].filter(Boolean).join("\n");
-  const signal = AbortSignal.timeout(7000);
+  const signal = AbortSignal.timeout(10000);
   let raw = "";
   if (provider.format === "anthropic") {
     const res = await fetch(provider.url, { method:"POST", signal, headers:{ "Content-Type":"application/json", "x-api-key":provider.key, "anthropic-version":"2023-06-01" },
-      body: JSON.stringify({ model, max_tokens:900, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
+      body: JSON.stringify({ model, max_tokens:650, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
     if (!res.ok) throw new Error("critique " + res.status);
     const data = await res.json();
     raw = (data.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("");
   } else {
     const headers = { "Content-Type":"application/json", Authorization:`Bearer ${provider.key}` };
     if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
-    const payload = { model, temperature:0.2, max_tokens:900, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
+    const payload = { model, temperature:0.2, max_tokens:650, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
     if (provider.name === "openrouter") payload.reasoning = { effort:"low", exclude:true };
     const res = await fetch(provider.url, { method:"POST", signal, headers, body: JSON.stringify(payload) });
     if (!res.ok) throw new Error("critique " + res.status);
@@ -913,7 +913,7 @@ export async function onRequestPost({ request, env }) {
     // Latency guard 7s race; any failure keeps heuristic ranking.
     diag.critique = { attempted: false, ok: false };
     try {
-      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,36);
+      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,24); // R-082 top24: 36 timed out on DeepSeek
       if (critPool.length >= 8 && Date.now() - t0 < 11000) {
         diag.critique.attempted = true;
         const critStart = Date.now();
@@ -921,16 +921,18 @@ export async function onRequestPost({ request, env }) {
           callCritique(provider, model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(7000).then(()=>{ throw new Error("critique timeout"); }),
+          sleep(9500).then(()=>{ throw new Error("critique timeout"); }),
         ]);
         let applied = 0;
         for (const s of scores) {
-          const c = critPool[s && s.i];
+          const idx = Array.isArray(s) ? s[0] : s && s.i;
+          const c = critPool[idx];
           if (!c) continue;
-          const r = Math.min(5, Math.max(1, +s.r || 3)), a2 = Math.min(5, Math.max(1, +s.a || 3)), pp = Math.min(5, Math.max(1, +s.p || 3));
+          const r = Math.min(5, Math.max(1, +(Array.isArray(s)?s[1]:s.r) || 3)), a2 = Math.min(5, Math.max(1, +(Array.isArray(s)?s[2]:s.a) || 3)), pp = Math.min(5, Math.max(1, +(Array.isArray(s)?s[3]:s.p) || 3));
+          const flagRaw = Array.isArray(s) ? s[4] : s.f;
           c._crit = Math.round(((r*0.5 + a2*0.3 + pp*0.2)) * 10) / 10;
           c._critAdj = Math.round((c._crit - 3) * 7 * 10) / 10; // +-14 swing vs fit spread
-          if (s.f && /soup|off|tm/.test(String(s.f))) { c._critFlag = String(s.f); c._critAdj -= 25; }
+          if (flagRaw && (/soup|off|tm/.test(String(flagRaw)) || [1,2,3].includes(+flagRaw))) { c._critFlag = String(flagRaw); c._critAdj -= 25; }
           if (r <= 2) c._critAdj -= 10; // off-brief however available
           applied++;
         }
