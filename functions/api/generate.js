@@ -184,6 +184,45 @@ function resolvePool(env) {
   return usable.length ? { entries: usable, source } : null;
 }
 const PROVIDER_TIMEOUT_MS = 18000; // hard cap per model call — never hang
+// R-082 critique rerank: one extra call scoring top candidates.
+// Compact output, low reasoning, 6s race; failure = heuristic ranking.
+async function callCritique(provider, model, brief, attrLines, names) {
+  const system = "You are a ruthless brand-name critic. Score honestly; most names are mediocre. Reply ONLY with a JSON array.";
+  const prompt = [
+    "Brief: " + brief,
+    attrLines.length ? "Attributes that MUST be reflected (including second-clause ones): " + attrLines.join(" | ") : "",
+    "Score each candidate name 1-5 for: r=relevance to THIS brief (all attributes, not just keywords), a=attractiveness a founder would choose, p=pronounceability/spellability.",
+    "Flag f: 'soup' (letter-soup/fashionable invented ending), 'off' (off-brief or attribute drift, e.g. celebration words when brief is not celebration), 'tm' (sounds like an existing famous brand/company), or '' if clean.",
+    "A name that could suit an unrelated business gets r<=2. Long clunky compounds get a<=2. Existing-brand soundalikes get f='tm'.",
+    "Candidates: " + names.map((n,i)=>i+":"+n).join(", "),
+    'Reply ONLY: [{"i":0,"r":4,"a":4,"p":5,"f":""},...] for every index.',
+  ].filter(Boolean).join("\n");
+  const signal = AbortSignal.timeout(7000);
+  let raw = "";
+  if (provider.format === "anthropic") {
+    const res = await fetch(provider.url, { method:"POST", signal, headers:{ "Content-Type":"application/json", "x-api-key":provider.key, "anthropic-version":"2023-06-01" },
+      body: JSON.stringify({ model, max_tokens:900, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
+    if (!res.ok) throw new Error("critique " + res.status);
+    const data = await res.json();
+    raw = (data.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("");
+  } else {
+    const headers = { "Content-Type":"application/json", Authorization:`Bearer ${provider.key}` };
+    if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
+    const payload = { model, temperature:0.2, max_tokens:900, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
+    if (provider.name === "openrouter") payload.reasoning = { effort:"low", exclude:true };
+    const res = await fetch(provider.url, { method:"POST", signal, headers, body: JSON.stringify(payload) });
+    if (!res.ok) throw new Error("critique " + res.status);
+    const data = await res.json();
+    if (data && data.error) throw new Error("critique provider error");
+    raw = data.choices?.[0]?.message?.content || "";
+  }
+  const text = String(raw).replace(/```json|```/g,"").trim();
+  const a = text.indexOf("["), b = text.lastIndexOf("]");
+  if (a < 0 || b <= a) throw new Error("critique no json");
+  const arr = JSON.parse(text.slice(a, b+1));
+  if (!Array.isArray(arr) || !arr.length) throw new Error("critique empty");
+  return arr;
+}
 async function callModel(provider, model, system, prompt, temperature, maxTokens) {
   const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
   let res;
@@ -401,12 +440,16 @@ function fitScore(c, words, styleKey, attrs) {
   // Nature-template penalty (R-078): template words are off-brief unless
   // the brief is nature/outdoors; in Brandable they also break the style
   // contract (coined short names, not two-word nature compounds).
+  // R-082 celebration drift: fete/hurrah/jubil/merry morphemes only
+  // when the brief actually contains celebration.
+  if (/(fete|hurrah|jubil|merry|fiesta|gala|confetti|toast)/.test(s) && !(attrs && attrs.celebrationBrief)) score -= 18;
   const tmpl = templateHits(s);
   if (tmpl.length && !(attrs && attrs.natureBrief)) score -= styleKey === "brandable" ? 12 : 7;
   if (tmpl.length >= 2) score -= 6;
   // Brandable length/compound penalty (R-078): long fused compounds are
   // Evocative/Compound territory, not coined brandables.
   if (styleKey === "brandable" && s.length > 10) score -= (s.length - 10) * 1.5;
+  if (styleKey === "brandable" && s.length > 12) score -= (s.length - 12) * 4; // R-082 Perkandpastry/Jubilassist long compounds
   if (styleKey === "brandable" && /[a-z][A-Z]/.test(String(c.name||""))) score -= 6; // CamelCase two-word compound
   // Metaphor credit (R-076): semantic cue roots from the brief's world
   // count as fit even without lexical keyword overlap.
@@ -436,7 +479,7 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less", "oro", "aire", "voir", "lume"]; // R-081: -oro/-aire/-voir/-lume
+const SOUP_ENDINGS = ["ovia", "arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less", "oro", "aire", "voir", "lume"]; // R-081: -oro/-aire/-voir/-lume
 const SOUP_NATURAL = new Set([
   "sahara", "mascara", "camera", "nova", "supernova", "casanova", "volume", "perfume", "resume", "millionaire", "billionaire", "solitaire", "questionnaire", "reservoir", "repertoire", "abattoir", "boudoir", "toro", "moro", "coro",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
@@ -464,6 +507,10 @@ function truncatedPenalty(clean) {
 }
 function soupPenalty(clean, words) {
   if (SOUP_NATURAL.has(clean)) return 0;
+  // R-082: -ovia/-ova/-ia stacking (Replyovia, Assistia pattern) and
+  // double fashionable endings are soup however available.
+  if (/(ovia|ova|avia|evia|ivia)$/.test(clean) && clean.length > 6) return 35;
+  if (/ia$/.test(clean) && /(t|v|s|z|c)ia$/.test(clean) && clean.length > 7 && !/(magnolia|victoria|gloria|euphoria|utopia|silhouette)$/.test(clean)) return 28;
   for (const ending of SOUP_ENDINGS) {
     if (!clean.endsWith(ending) || clean.length <= ending.length + 2) continue;
     if (words.some(w => w.endsWith(ending) && clean.includes(w.slice(0, Math.max(4, w.length - ending.length))))) return 0;
@@ -491,7 +538,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
-  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
+  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["ansible", null], ["hearsay", null], ["luminar", null], ["threadtheory", null], ["thread theory", null], ["hubspot", null], ["salesforce", null], ["zendesk", null], ["intercom", null], ["freshdesk", null], ["helpscout", null], ["drift", ["chat","support","software"]], ["crisp", ["chat","support","software"]], ["tawk", null], ["livechat", null], ["olark", null], ["gorgias", null], ["kustomer", null], ["frontapp", null], ["missive", null], ["superhuman", null], ["linear", ["software","app","tech"]], ["vercel", null], ["netlify", null], ["supabase", null], ["firebase", null], ["mongodb", null], ["snowflake", null], ["datadog", null], ["sentry", ["software","app","tech"]], ["atlassian", null], ["asana", null], ["monday", ["work","project","software"]], ["clickup", null], ["airtable", null], ["webflow", null], ["framer", ["design","web","software"]], ["canva", null], ["figma", null], ["miro", ["board","collab","software"]], ["loom", ["video","record","software"]], ["calendly", null], ["typeform", null], ["stripe", ["pay","fintech","billing"]], ["square", ["pay","pos","fintech"]], ["adyen", null], ["plaid", null], ["brex", null], ["ramp", ["fintech","card","expense"]], ["mercury", ["bank","fintech"]], ["revolut", null], ["wise", ["money","transfer","fintech"]], ["n26", null], ["monzo", null], ["starling", ["bank","fintech"]], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -551,13 +598,14 @@ function notePattern(c, counts) {
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
 const AVAIL_BONUS = { avail: 18, unknown: 5, taken: 0 }; // R-081: availability enters rank within fit bands // R-080: availability must not outrank fit (Painlume/Threfton/Supvizio led tranches) // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
-function baseScore(c) { return c._fit - c._qualityPenalty; }
+function baseScore(c) { return c._fit - c._qualityPenalty + (c._critAdj || 0); } // R-082 critique adjustment folded in so frontend score inherits rerank
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0) + Math.min(c._attrCount || 0, 3) * 1.5; } // R-081 attribute-coverage credit
 // Tiered ranking (R-077): clean available names dominate the first
 // tranche; unknown next; taken only fill. Soup/trademark/truncated
 // names sink below every clean tier however available they are, and a
 // genuinely irrelevant available name (fit < 5) does not lead.
 function rankTier(c) {
+  if (c._critFlag) return 3; // R-082 critique-flagged soup/off-brief/trademark
   // R-081: clothing top-10 was 60% taken while available good names sat
   // at #20-24. Available strong-fit first; taken only when exceptional.
   if (c._risk || c._soup || c._trunc || c._dictTrap) return 3;
@@ -685,6 +733,7 @@ export async function onRequestPost({ request, env }) {
     const excl = asArr(b.exclude).map(e => String(e).toLowerCase());
     const attrs = extractAttributes(keywords, b.description);
     attrs.natureBrief = briefIsNature(briefWords(kwList, b.description));
+    attrs.celebrationBrief = /celebrat|party|wedding|festive|occasion|birthday|gala/.test((keywords+" "+(b.description||"")).toLowerCase());
     const STYLE_CONTRACT = {
       brandable: "STYLE CONTRACT (strict, every model): Brandable = coined single words, 6-10 letters (prefer 7-10: shorter coinages are mostly registered), built from brief morphemes with an uncommon letter combination or unexpected syllable overlap. Two-word compounds, CamelCase pairs and nature-word names are failures. If it reads as two English words, discard it.",
       evocative: "STYLE CONTRACT (strict): Evocative = distinctive two-word fusions or coined-evokative names, TONE-MATCHED to the brief attributes below. BANNED: plain dictionary words and trade/tailoring terms standing alone (Sartorial, Selvage, Selvedge, Gabardine, Inseam, Hemline, Lapel, Pleat, Twill, Herringbone pattern) — unownable and registered. Premium/minimalist briefs get restraint, young-professional polish and timelessness, gender-neutral unless the brief specifies menswear/womenswear — no menswear skew, no suiting-shop vocabulary. Warm/artisan briefs get hearth/craft cues. DISTINCTIVENESS: plain descriptive pairs (FabricLine, TailorMark pattern) are registered — at least two thirds must pair words nobody pairs in this category or carry a coined twist, 8-13 letters.",
@@ -730,6 +779,7 @@ export async function onRequestPost({ request, env }) {
       batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
       /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
       attrs.natureBrief ? "" : `NATURE-TEMPLATE BAN: do not use Ember, Cove, Dew, Lark, Meadow, Nest, Aura, Hush, Fern, Willow, Grove, Haven, Harbor, Summit, Breeze, Bloom or similar nature-template words — this brief is not about nature, and those names fit any business, which is a failure. At most one name in the whole list may contain any such word.`,
+      attrs.celebrationBrief ? "" : `CELEBRATION-DRIFT BAN: this brief is NOT about celebration — no fete, hurrah, jubil-, merry, fiesta, gala, confetti or toast morphemes (Replyfete/Hurrahdesk/Jubilassist are failures). Carry the brief's actual attributes instead.`,
       FEWSHOT[b.style] || FEWSHOT.auto,
       `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix and at most 2 the same closing tail; at most 3 names may start with any keyword root (no Dent-/Smil-/Caf-/Brew- hammering) and at most 3 may end with a keyword-derived ending (-dent, -dental, -cafe, -brew). Most names must approach the brief sideways — metaphor, feeling, customer outcome, attribute cues — not by repeating the keyword. At least half the names must NOT start with a keyword root, and at least half must be 7-10 letters with a distinctive twist (syllable overlap, uncommon consonant pairing, foreign/industry root) — obvious root+ending coinages are registered. Every name must open differently in sound.`,
       `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
@@ -809,7 +859,7 @@ export async function onRequestPost({ request, env }) {
     // Score every candidate, then spend RDAP checks deep into the pool:
     // best clean fit first, pattern-diverse, near-duplicates penalised so
     // checks cover genuinely different names (R-057).
-    const rdapBudget = Math.max(10, 49 - callsMade); // calls + checks <= 49 (free-plan limit 50), fallback calls counted
+    const rdapBudget = Math.max(10, 48 - callsMade); // R-082: reserve 1 subrequest for critique call; calls+checks+critique <= 49
     candidates.forEach(c => {
       c._fit = fitScore(c, words, b.style, attrs);
       c._tmpl = attrs.natureBrief ? [] : templateHits(c._clean);
@@ -858,6 +908,38 @@ export async function onRequestPost({ request, env }) {
     demoted.forEach(c => c._status = "unknown");
     candidates = [...toCheck, ...demoted];
 
+    // R-082 critique rerank: score top ~36 heuristic candidates with
+    // one extra call (same session model — cost follows session).
+    // Latency guard 7s race; any failure keeps heuristic ranking.
+    diag.critique = { attempted: false, ok: false };
+    try {
+      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,36);
+      if (critPool.length >= 8 && Date.now() - t0 < 11000) {
+        diag.critique.attempted = true;
+        const critStart = Date.now();
+        const scores = await Promise.race([
+          callCritique(provider, model,
+            [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
+            attrs.lines, critPool.map(c=>c.name)),
+          sleep(7000).then(()=>{ throw new Error("critique timeout"); }),
+        ]);
+        let applied = 0;
+        for (const s of scores) {
+          const c = critPool[s && s.i];
+          if (!c) continue;
+          const r = Math.min(5, Math.max(1, +s.r || 3)), a2 = Math.min(5, Math.max(1, +s.a || 3)), pp = Math.min(5, Math.max(1, +s.p || 3));
+          c._crit = Math.round(((r*0.5 + a2*0.3 + pp*0.2)) * 10) / 10;
+          c._critAdj = Math.round((c._crit - 3) * 7 * 10) / 10; // +-14 swing vs fit spread
+          if (s.f && /soup|off|tm/.test(String(s.f))) { c._critFlag = String(s.f); c._critAdj -= 25; }
+          if (r <= 2) c._critAdj -= 10; // off-brief however available
+          applied++;
+        }
+        diag.critique = { attempted:true, ok:applied>0, applied, ms:Date.now()-critStart, model };
+      }
+    } catch (e) {
+      diag.critique = { attempted:true, ok:false, error:String(e && e.message || e).slice(0,160) };
+    }
+
     // Tiered/quota ranking (R-057): order by fit x availability with
     // diversity caps, then guarantee the first batch surfaces the best
     // clean available names (target >=8 of 24) when the pool has them —
@@ -865,7 +947,7 @@ export async function onRequestPost({ request, env }) {
     // trademark risks, never irrelevant names.
     const ordered = greedyOrder(candidates, c => tieredScore(c));
     const quota = Math.min(Math.ceil(count * 0.5), 12); // R-081: half the first tranche available when pool allows
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && c._fit >= 7;
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._critFlag && c._fit >= 7;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     let availInBatch = selected.filter(c => c._status === "avail").length;
@@ -905,11 +987,12 @@ export async function onRequestPost({ request, env }) {
       calls: callsMade, ms: Date.now() - t0, poolSize: pool ? pool.length : 1,
       checked: toCheck.length,
       soupDemoted: candidates.filter(c => c._soup).length,
+      critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}) }));
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}) }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats, diag });
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
