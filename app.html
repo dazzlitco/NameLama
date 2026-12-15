@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=64"></script>
-<script src="cards.js?v=64"></script>
+<script src="generator.js?v=65"></script>
+<script src="cards.js?v=65"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -540,16 +540,16 @@ function nearDupeFE(a,b){
 function tierOf(n){
   const clean=cleanOf(n.name);
   if(n.soup||n.risk||TRUNC_END.test(clean))return 3;
-  if(typeof n.fit==='number'&&n.fit<5)return 2;
+  if(typeof n.fit==='number'&&n.fit<7)return 2;
   const f=typeof n.fit==='number'?n.fit:8;
-  if(n.domainStatus==='avail'&&f>=6)return 0;
+  if(n.domainStatus==='avail'&&f>=9)return 0;
   if(n.domainStatus==='taken'&&f>=15)return 0;
   if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=12)return 0;
   return 1;
 }
 function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
-  return base+(n.domainStatus==='avail'?22:n.domainStatus==='taken'?0:6);
+  return base+(n.domainStatus==='avail'?14:n.domainStatus==='taken'?0:4);
 }
 function selectTranche(limit){
   // Peek-select up to `limit` names without consuming the queue.
@@ -603,20 +603,24 @@ async function nextBatch(token){
     // availability top-up pool (2 fetches total, clearly indicated).
     // Later tranches: at most one fetch, and only if the queued pool
     // cannot fill the tranche. Nothing auto-fetches on a timer.
-    const maxFetches=isFirst?2:1;
+    const maxFetches=isFirst?3:2; // R-080: top-up until tranche fills 24 (was shrinking to 18/21)
     for(let attempt=0;attempt<maxFetches;attempt++){
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       const preview=selectTranche(BATCH);
       const avail=preview.filter(n=>n.domainStatus==='avail'&&tierOf(n)===0).length; // clean available in tranche
       const full=preview.length>=BATCH;
       if(full&&avail>=availTarget)break;
-      if(!isFirst&&full)break; // later tranche filled from queue: no fetch
+      if(!isFirst&&full&&attempt===0)break; // later tranche filled from queue: no fetch
+      if(full&&avail>=availTarget)break;
       if(attempt>0&&Date.now()-startedAt>14000)break; // latency guard
       if(fetchCount>=MAX_FETCHES)break;
       if(isFirst&&attempt===1)$('first-load-text').textContent='Checking more names for available .coms…';
       let names=null;
       try{names=await fetchBatch(token);aiDown=false;}
-      catch(e){aiDown=true;}
+      catch(e){ // R-080: retry AI once before any local-engine fallback
+        try{names=await fetchBatch(token);aiDown=false;}
+        catch(e2){aiDown=true;}
+      }
       fetchCount++; batchIndex++;
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       if(names&&names.length)poolQueue.push(...names);
@@ -655,7 +659,7 @@ function fitOf(item){
   return f;
 }
 function compositeOf(el){
-  const bonus=el.dataset.status==='avail'?22:el.dataset.status==='taken'?0:8;
+  const bonus=el.dataset.status==='avail'?14:el.dataset.status==='taken'?0:5;
   const base=el.dataset.score!==undefined&&el.dataset.score!==''?+el.dataset.score:(+el.dataset.fit||0);
   return base+bonus;
 }

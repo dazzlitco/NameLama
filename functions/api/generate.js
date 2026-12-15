@@ -191,8 +191,14 @@ async function callModel(provider, model, system, prompt, temperature, maxTokens
   } else {
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${provider.key}` };
     if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
-    res = await fetch(provider.url, { method: "POST", signal, headers,
-      body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }) });
+    const payload = { model, temperature, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] };
+    // R-080 ROOT CAUSE: Sonnet 5.5 (reasoning model) burned the whole
+    // 584-token budget on reasoning and returned EMPTY content on every
+    // call -> JSON.parse("") -> silent fallback to DeepSeek. Cap
+    // reasoning effort and exclude it from the response; maxTokens is
+    // also raised at the call site so reasoning + names both fit.
+    if (provider.name === "openrouter") payload.reasoning = { effort: "low", exclude: true };
+    res = await fetch(provider.url, { method: "POST", signal, headers, body: JSON.stringify(payload) });
   }
   if (!res.ok) {
     // Sanitized provider error detail for diagnostics (R-080): status +
@@ -210,10 +216,34 @@ async function callModel(provider, model, system, prompt, temperature, maxTokens
   const raw = provider.format === "anthropic"
     ? (data.content || []).filter(x => x.type === "text").map(x => x.text).join("")
     : (data.choices?.[0]?.message?.content || "");
-  const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim());
-  if (!Array.isArray(parsed)) throw new Error("provider returned non-array");
+  const parsed = parseNames(raw, data);
+  if (!Array.isArray(parsed) || !parsed.length) throw new Error("provider returned no names (finish=" +
+    (data.choices?.[0]?.finish_reason || "?") + ", contentLen=" + raw.length + ")");
   // Names-only output; tolerate {name} objects from older prompts/providers.
   return parsed.map(x => typeof x === "string" ? x.trim() : String(x?.name || "").trim()).filter(Boolean);
+}
+// Robust name-list parsing (R-080): models do not always obey
+// "ONLY a JSON array" — DeepSeek prepends "Here are 28 names:" prose,
+// Gemini leaks fragments, Sonnet returned empty (reasoning budget).
+// Extract the JSON array substring when present; otherwise salvage
+// quoted strings / list lines. Never throw on shape alone.
+function parseNames(raw, data) {
+  const text = String(raw || "").replace(/```json|```/g, "").trim();
+  if (!text) return [];
+  try { const v = JSON.parse(text); if (Array.isArray(v)) return v; } catch {}
+  const a = text.indexOf("["), b = text.lastIndexOf("]");
+  if (a >= 0 && b > a) {
+    try { const v = JSON.parse(text.slice(a, b + 1)); if (Array.isArray(v)) return v; } catch {}
+    // Truncated array: salvage complete quoted strings inside it.
+    const quoted = [...text.slice(a, b + 1).matchAll(/"([^"\n]{2,40})"/g)].map(m => m[1]);
+    if (quoted.length >= 4) return quoted;
+  }
+  const quoted = [...text.matchAll(/"([A-Za-z][A-Za-z&' -]{1,38})"/g)].map(m => m[1].trim());
+  if (quoted.length >= 4) return quoted;
+  // Numbered/bulleted list lines: "1. NameOne", "- NameTwo"
+  const lines = text.split(/\n+/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+    .filter(l => /^[A-Za-z][A-Za-z&' -]{1,38}$/.test(l) && l.split(/\s+/).length <= 3);
+  return lines.length >= 4 ? lines : [];
 }
 function avoidPrompt(avoid) {
   const list = [...avoid];
@@ -446,7 +476,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
-  ["clarityn", null], ["tenable", null], ["aether", ["tech","app","software","cloud","data","ai"]],
+  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -505,7 +535,7 @@ function notePattern(c, counts) {
 // strong available names (Zenmolar) buried below taken ones. +12 surfaces
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
-const AVAIL_BONUS = { avail: 22, unknown: 6, taken: 0 }; // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
+const AVAIL_BONUS = { avail: 14, unknown: 4, taken: 0 }; // R-080: availability must not outrank fit (Painlume/Threfton/Supvizio led tranches) // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
 function baseScore(c) { return c._fit - c._qualityPenalty; }
 function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 // Tiered ranking (R-077): clean available names dominate the first
@@ -514,8 +544,8 @@ function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
 // genuinely irrelevant available name (fit < 5) does not lead.
 function rankTier(c) {
   if (c._risk || c._soup || c._trunc) return 3;
-  if (c._fit < 5) return 2; // irrelevant names never lead, available or not
-  if (c._status === "avail" && c._fit >= 6) return 0;
+  if (c._fit < 7) return 2; // weak-fit names never lead, available or not (R-080)
+  if (c._status === "avail" && c._fit >= 9) return 0;
   if (c._status === "unknown" && c._fit >= 12) return 0;
   if (c._status === "taken" && c._fit >= 15) return 0; // only exceptional taken fits share the top band
   return 1;
@@ -609,7 +639,7 @@ export async function onRequestPost({ request, env }) {
     if (pool) {
       const picked = pickFromPool(pool, b.session);
       diag.picked = picked.model;
-      attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 2);
+      attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 3); // R-080: try whole pool before local fallback
       // R-079: when the code starter pool governs (AI_POOL unset), mini
       // is appended as a last-resort attempt only — reached solely if
       // both pool attempts fail entirely. Env-set pools are untouched.
@@ -657,7 +687,7 @@ export async function onRequestPost({ request, env }) {
     // calls + checks <= 49 subrequests regardless of pool size.
     const poolTarget = count <= 12 ? 44 : 84;
     const perCall = Math.ceil(poolTarget / calls);
-    const maxTokens = perCall * 18 + 80; // names only, ~18 tokens per name
+    const maxTokens = perCall * 45 + 500; // R-080: reasoning models need headroom or content returns empty
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
     const promptFor = i => [
       `Generate ${perCall} business name ideas.`,
@@ -809,8 +839,8 @@ export async function onRequestPost({ request, env }) {
     // swapping in available fits above the fit floor, never soup, never
     // trademark risks, never irrelevant names.
     const ordered = greedyOrder(candidates, c => tieredScore(c));
-    const quota = Math.min(Math.ceil(count * 0.42), 14); // R-077: avail target ~42% of first tranche
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && c._fit >= 5;
+    const quota = Math.min(Math.ceil(count * 0.33), 12); // R-080: fit-first quota
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && c._fit >= 8;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     let availInBatch = selected.filter(c => c._status === "avail").length;
