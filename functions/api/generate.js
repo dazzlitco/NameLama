@@ -950,7 +950,7 @@ export async function onRequestPost({ request, env }) {
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
-    const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant|dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()); // R-092 dental joins low-supply
+    const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant|dental|dentist|orthodont|clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()); // R-094 clothing joins low-supply (gate clothing 4/24 reveal)
     const poolTarget = count <= 12 ? 80 : 128; // R-093 availability-first pool (180 target measured: models over-return, 4x45 output pushed tech server to 7.9s with 1/4 calls landed — 4x32 keeps reveal gate)
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 18 + 350; // R-093 output cap forces concise name lists (latency)
@@ -985,6 +985,7 @@ export async function onRequestPost({ request, env }) {
       /dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `DENTAL SATURATED: 70% distinctive 8-12 letter sideways coinages; at least half must NOT start with dent/tooth/teeth/smile/bright/gentle/calm/soft (registered namespace) — approach via enamel/pearl/lumen/ease/confidence/ritual roots fused sideways, still clearly dental. No -dent suffix farming (max 3).` : "",
       /bakery|baker|patisserie/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `BAKERY SATURATED: 70% distinctive 8-12 letter sideways coinages; at least half must NOT start with bake/crumb/crust/cake/sweet/sugar/golden (registered namespace) — approach via hearth/knead/rise/morning/celebration/handmade roots fused sideways, still clearly bakery. No -bake suffix farming (max 3).` : "",
       /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE SATURATED: 70% distinctive 8-12 letter compressions/sideways warmth-pastry-ritual fusions; at least half must NOT start with brew/bean/caf/roast/cup/espresso (registered namespace) — use ritual, morning, neighbourhood, pastry, warmth and gathering roots fused sideways. No Italianate suffix soup (-ina/-etta/-olo/-ello) unless Italian brief.` : "",
+      /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `CLOTHING SATURATED: plain evocative pairs (SilentHem/CleanLine/Foldline pattern) are registered — at least 70% distinctive: coined fusions or unexpected word pairings nobody uses in fashion, 8-13 letters, still premium/minimalist/timeless. At most 2 plain adjective+noun garment pairs per batch.` : "",
       b.style === "compound" ? `Every name exactly one fused word with an unexpected second element.` : "",
       `No hyphens, numbers or accents. Reply ONLY a JSON array: ["NameOne","NameTwo"]`,
     ].filter(Boolean).join("\n");
@@ -1096,7 +1097,7 @@ export async function onRequestPost({ request, env }) {
       // namespaces — demote so RDAP checks go to distinctive supply.
       c._plainCompound = (() => { const cl=c._clean; for(let i=3;i<=cl.length-3;i++){ if(PLAIN_WORDS.has(cl.slice(0,i)) && PLAIN_WORDS.has(cl.slice(i))) return true; } return false; })();
       c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && (saturatedFiller(c._clean) || c._plainCompound
-        || /^(help|answer|support|assist|reply|ticket|calm|sidekick|ally|resolv|respond|chat|desk|care)(mate|bot|well|able|er|ly|desk|pal|ally|meet|kicker|us|ix|ify)?$/.test(c._clean)
+        || /^(help|answer|support|assist|reply|ticket|calm|sidekick|ally|resolv|respond|chat|desk|care|owner|shop|crew|solo|pilot|auto|insta|mind|ease|solv)(mate|bot|well|able|er|ly|desk|pal|ally|meet|kicker|us|ix|ify|io|ko|ello|enly)?$/.test(c._clean) // R-094 Replyko/Ownerly/Answerly/Pilotly/Crewello gate class
         || /(mate|bot|well|able|meet|kicker)$/.test(c._clean) && c._clean.length <= 11); // R-085 English-compound SaaS filler (Sidekicker/Helpmeet/Unburden)
       c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
       c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
@@ -1130,6 +1131,8 @@ export async function onRequestPost({ request, env }) {
         + (lowSupply && !kwRootHit && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-092 sideways quota earns RDAP checks
         + ((c._secondAttrGroups||[]).length ? 4 : 0) // R-092 second-clause supply checked first
         + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 && /[zqxvj]/.test(c._clean) ? 3 : 0) // R-092 distinctive letter combination
+        + (saturated && /(ly|mate|wise|hub|ify|io|ko|ello)$/.test(c._clean) ? -14 : 0) // R-094 generic SaaS tails: no RDAP spend, almost always taken
+        + (saturated && /^(reply|answer|support|assist|help|resolv|auto|owner|shop|crew|pilot|insta)/.test(c._clean) && c._clean.length<=9 ? -12 : 0) // R-094 short generic-root tech coinages taken
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
     const checkOrder = greedyOrder(candidates, c => c._checkScore);

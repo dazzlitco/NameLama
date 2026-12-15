@@ -4,7 +4,7 @@
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-F5JHV3Q32R"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=78"></head>
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=79"></head>
 <body>
 <header><div class="nav"><a class="logo" href="index.html" aria-label="NameLama home"><img class="logo-img" src="/brand/logo" alt="NameLama" width="660" height="123"></a>
 <nav class="app-nav"><span class="app-home"><a href="index.html">Home</a> &nbsp;·&nbsp; </span><a href="#saved" onclick="showSaved();return false">Saved names</a> &nbsp;·&nbsp; <a href="domain-search.html">Domain search</a></nav></div></header>
@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=78"></script>
-<script src="cards.js?v=78"></script>
+<script src="generator.js?v=79"></script>
+<script src="cards.js?v=79"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -856,8 +856,18 @@ async function resolvePoolUnknowns(token,cap,timeoutMs,needAvail){ // R-092 need
   // R-085: resolve the ENTIRE returned pool before first reveal —
   // round 8 stranded 77% of availables beyond first-24 because only a
   // fit-filtered subset was resolved inside a 1.6s cap.
+  // R-094 check order: distinctive 8-12 letter sideways coinages
+  // resolve first (likely available), generic/short/plain compounds
+  // last — RDAP time-box spent where supply actually is.
+  const likelyAvail=n=>{const c=cleanOf(n.name);let v=0;
+    if(c.length>=8&&c.length<=12)v+=4; else if(c.length<=6)v-=4;
+    if(/[zqxvj]/.test(c))v+=2;
+    if(/^(help|answer|reply|support|assist|resolv|chat|desk|auto|smart|quick|easy|instant|brew|bean|caf|roast|cup|dent|tooth|smile|bake|crumb|crust)/.test(c))v-=5;
+    if(/(ly|mate|wise|hub|pro|ify|io)$/.test(c))v-=5;
+    if(n.soup||n.risk)v-=8;
+    return v;};
   const cands=dedupeExactList(poolQueue.filter(n=>n&&n.name&&n.domainStatus!=='avail'&&n.domainStatus!=='taken'))
-    .sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)).slice(0,cap||84);
+    .sort((a,b)=>likelyAvail(b)-likelyAvail(a)||tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)).slice(0,cap||84);
   if(!cands.length)return;
   const chunks=[];
   for(let i=0;i<cands.length;i+=20)chunks.push(cands.slice(i,i+20));
@@ -998,13 +1008,14 @@ function appendAvailable(token,target){
   picked.forEach(n=>seen.add(cleanOf(n.name)));
   const before=totalShown;
   renderBatch(picked); // appends after existing cards, never clears
+  resortAllAvailFirst(); // R-094 improving avail re-ranks INTO first tranche/top, not buried at 25+
   syncCountsFromDom(); updateStatusLine();
   if($('more-row').classList.contains('on'))showMoreRow();
   return totalShown-before;
 }
 async function backgroundImprove(token,availTarget){
   if(improving)return;
-  availTarget=availTarget||10; // R-092 target 10 rendered available
+  availTarget=availTarget||12; // R-094 target 12 rendered available (50% of first tranche; gate >=45%)
   setImproving(true);
   try{
     syncCountsFromDom();
@@ -1015,13 +1026,19 @@ async function backgroundImprove(token,availTarget){
     appendAvailable(token,availTarget);
     syncCountsFromDom();
     if(availShown>=availTarget)return;
-    // 2) One cost-capped top-up fetch with avoid+distinctive prompt.
-    if(fetchCount>=MAX_FETCHES||aiDown)return;
-    const added=await fetchAndMerge(token);
-    if(token!==genToken||cancelledTokens.has(token))return;
-    await resolvePoolUnknowns(token,180,4000,availTarget-availShown);
-    appendAvailable(token,availTarget);
-    if(!added&&aiDown)scheduleAiRescue(token);
+    // 2) Up to TWO cost-capped top-up fetches (avoid+distinctive
+    // prompt) while still short of target — R-094 gate: one top-up
+    // left tech at 5/29, coffee/clothing at 10. Each fetch is the
+    // cheap-volume v2 pool (~2c); stop the moment target is met.
+    for(let topUp=0;topUp<2;topUp++){
+      syncCountsFromDom();
+      if(availShown>=availTarget||fetchCount>=MAX_FETCHES||aiDown)return;
+      const added=await fetchAndMerge(token);
+      if(token!==genToken||cancelledTokens.has(token))return;
+      await resolvePoolUnknowns(token,180,4000,availTarget-availShown);
+      appendAvailable(token,availTarget);
+      if(!added&&aiDown){scheduleAiRescue(token);return;}
+    }
   }catch(e){/* rendered tranche untouched whatever happens */}
   finally{setImproving(false);syncMoreBtn();
     if(token===genToken&&view==='results')showMoreRow();}
@@ -1031,7 +1048,7 @@ async function nextBatch(token){
   if(loadingOwner===token)return false;
   loadingOwner=token; fetching=true;
   const isFirst=batchesLoaded===0&&totalShown===0;
-  const availTarget=10; // R-092 improving target: 10 rendered available (first-reveal extra fetch still <8, latency/cost)
+  const availTarget=12; // R-094 improving target 12 available in first tranche
   const revealStart=Date.now();
   const setLoadStatus=t=>{const el=$('first-load-text');if(el&&isFirst)el.textContent=t;const rs=$('rstatus');if(rs&&isFirst)rs.textContent=t;};
   try{
@@ -1050,7 +1067,7 @@ async function nextBatch(token){
     const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
     if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
       setLoadStatus('Checking .com availability across the full pool…');
-      await resolvePoolUnknowns(token,180,1600,12); // R-093 whole-pool resolve, early-exit at 12 clean avail
+      await resolvePoolUnknowns(token,180,2600,12); // R-094 whole-pool resolve, early-exit at 12 clean avail; longer box (1.6s left tech 0/24, clothing 4/24 at reveal)
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
@@ -1302,6 +1319,40 @@ function resortRenderedTranche(el){
       sorted.forEach(c=>{if(!c.isConnected)box.appendChild(c);});
     }
     syncAvailOnly();
+  }catch(e){}
+}
+function resortAllAvailFirst(){
+  // R-094: improving-pass available names must re-rank into the
+  // first tranche/top positions (Chrome gate r15/v2: appended at
+  // 25+, first-24 avail never improved). Whole-grid avail-first
+  // resort with the R-091 placeholder-anchor safety: count verified,
+  // no card ever detached/lost, scroll anchored. User saved/liked
+  // cards are PINNED at their current slots — never moved under
+  // the user; other cards resort into the remaining slots.
+  try{
+    const box=$('results'); if(!box||view!=='results')return;
+    const cards=[...box.querySelectorAll('.mcard')].filter(c=>!c.dataset.dismissed);
+    if(cards.length<2)return;
+    const pinned=new Set(cards.filter(c=>saved.includes(c.dataset.name)||liked.includes(c.dataset.name)));
+    const rank=c=>c.dataset.status==='avail'?2:c.dataset.status==='taken'?0:1;
+    const movable=cards.filter(c=>!pinned.has(c))
+      .sort((a,b)=>rank(b)-rank(a)||compositeOf(b)-compositeOf(a));
+    let mi=0;
+    const sorted=cards.map(c=>pinned.has(c)?c:movable[mi++]);
+    if(sorted.every((c,i)=>c===cards[i]))return;
+    const beforeCount=box.querySelectorAll('.mcard').length;
+    const marker=document.createComment('resort-all-anchor');
+    box.insertBefore(marker,cards[0]);
+    withScrollAnchor(box,()=>{
+      const frag=document.createDocumentFragment();
+      sorted.forEach(c=>frag.appendChild(c));
+      box.insertBefore(frag,marker);
+      marker.remove();
+    });
+    if(box.querySelectorAll('.mcard').length<beforeCount){
+      sorted.forEach(c=>{if(!c.isConnected)box.appendChild(c);});
+    }
+    syncAvailOnly(); syncCountsFromDom();
   }catch(e){}
 }
 function syncAvailOnly(){
