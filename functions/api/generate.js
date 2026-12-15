@@ -219,9 +219,12 @@ async function callCritique(provider, model, brief, attrLines, names) {
   const text = String(raw).replace(/```json|```/g,"").trim();
   const a = text.indexOf("["), b = text.lastIndexOf("]");
   if (a < 0 || b <= a) throw new Error("critique no json");
-  const arr = JSON.parse(text.slice(a, b+1));
-  if (!Array.isArray(arr) || !arr.length) throw new Error("critique empty");
-  return arr;
+  try { const arr = JSON.parse(text.slice(a, b+1)); if (Array.isArray(arr) && arr.length) return arr; } catch {}
+  // Salvage compact tuples even with trailing prose (Sonnet appended text).
+  const tuples = [...text.matchAll(/\[\s*(\d+)\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([0-3])\s*\]/g)]
+    .map(m => [+m[1], +m[2], +m[3], +m[4], +m[5]]);
+  if (tuples.length >= 8) return tuples;
+  throw new Error("critique empty");
 }
 async function callModel(provider, model, system, prompt, temperature, maxTokens) {
   const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
@@ -917,8 +920,10 @@ export async function onRequestPost({ request, env }) {
       if (critPool.length >= 8 && Date.now() - t0 < 11000) {
         diag.critique.attempted = true;
         const critStart = Date.now();
+        const critEntry = (provider.name === "openrouter")
+          ? { provider, model: "anthropic/claude-sonnet-5.5" } : { provider, model };
         const scores = await Promise.race([
-          callCritique(provider, model,
+          callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
           sleep(9500).then(()=>{ throw new Error("critique timeout"); }),
@@ -936,7 +941,7 @@ export async function onRequestPost({ request, env }) {
           if (r <= 2) c._critAdj -= 10; // off-brief however available
           applied++;
         }
-        diag.critique = { attempted:true, ok:applied>0, applied, ms:Date.now()-critStart, model };
+        diag.critique = { attempted:true, ok:applied>0, applied, ms:Date.now()-critStart, model: critEntry.model };
       }
     } catch (e) {
       diag.critique = { attempted:true, ok:false, error:String(e && e.message || e).slice(0,160) };
