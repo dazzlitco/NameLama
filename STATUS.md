@@ -1,3 +1,7 @@
+## Latest: R-083 generation round 7 stabilize (2026-12-15) — see RECORD_REGISTER R-083
+- Hard availability tiers (critique within tiers only, taken never above avail strong-fit), tranche guarantee >=50% avail + top10 >=8 avail when pool supplies, saturated dictionary-filler ban + Sonnet routing for saturated briefs, RDAP pool-unknown resolution before AI top-up, Ovenly+chain trademark tokens, attribute quota >=3/attribute. Assets ?v=68.
+- MEASURED simulated tranche: aggregate 47.8% top10 8.8 first run; iteration coffee 58.3%, tech 29.2% (target 33% not met), latest per-brief aggregate 51.9% top10 9.4. Cost ~3.3 fetches/session, ~6-7c/first tranche, latency 20-30s with top-up. Chrome re-benchmark next.
+
 ## Latest: R-082 generation round 6 critique rerank (2026-12-15) — see RECORD_REGISTER R-082
 - Sonnet critique rerank top-24 (relevance/attractiveness/pronounceability + soup/off/tm flags, ~2s, heuristic fallback), celebration-drift ban, trademark additions (ansible/hearsay/luminar/threadtheory+), -ovia/-ia soup + Brandable >12 length penalty. Assets ?v=67, commits 9b8043a/e863d2b/03c2a10, live pages.dev verified v67.
 - MEASURED single-fetch simulated tranche avail aggregate 26.1% (coffee 26.4, dental 19.4, clothing 41.7 improved, bakery 34.7, tech 8.3) — top-up not simulated, >=50% target not proven single-fetch; critique 15/15 ok, latency 5.4-8.4s, tech zero celebration drift. Cost ~1.8c/fetch weighted, ~3.5-5.5c/user session with top-ups; OpenRouter $15 limit user monitors daily. Chrome relevance re-benchmark next.

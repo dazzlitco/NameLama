@@ -1089,7 +1089,7 @@ export async function onRequestPost({ request, env }) {
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
