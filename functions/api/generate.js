@@ -791,7 +791,8 @@ export async function onRequestPost({ request, env }) {
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
-    const poolTarget = count <= 12 ? 44 : 84;
+    const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
+    const poolTarget = count <= 12 ? 44 : (lowSupply ? 108 : 84); // R-084 larger initial pool where availability supply is thin
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 45 + 500; // R-080: reasoning models need headroom or content returns empty
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -825,6 +826,7 @@ export async function onRequestPost({ request, env }) {
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
       SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. Distinctive length and unusual morpheme blends are how availability happens in this namespace. BANNED FILLER: plain dictionary words, proper first names and plain two-common-word compounds (Concierge, Madeline, Easeful, Respite, CalmSupport pattern) — registered, unownable, instant failures. Every name must be a coined invention a trademark search could clear.` : "",
+      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE NAMESPACE IS SATURATED: Brew-/Bean-/Caf-/Roast- + common ending builds are registered. At least 70% must use distinctive compressions or unexpected second elements (8-12 letters), sideways warmth/pastry/ritual cues, uncommon letter combinations — obvious coffee compounds will be taken.` : "",
       `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -932,6 +934,7 @@ export async function onRequestPost({ request, env }) {
         + (c._satFiller ? -25 : 0) // R-083 saturated dictionary filler: no RDAP spend
         + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
+        + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-084 spend checks on distinctive supply
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
     const checkOrder = greedyOrder(candidates, c => c._checkScore);
@@ -956,7 +959,7 @@ export async function onRequestPost({ request, env }) {
     diag.critique = { attempted: false, ok: false };
     try {
       const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,24); // R-082 top24: 36 timed out on DeepSeek
-      if (critPool.length >= 8 && Date.now() - t0 < 11000) {
+      if (critPool.length >= 8 && Date.now() - t0 < 6500) { // R-084 critique must not delay first paint
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
@@ -965,7 +968,7 @@ export async function onRequestPost({ request, env }) {
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(9500).then(()=>{ throw new Error("critique timeout"); }),
+          sleep(4000).then(()=>{ throw new Error("critique timeout"); }), // R-084
         ]);
         let applied = 0;
         for (const s of scores) {
@@ -1087,8 +1090,8 @@ export async function onRequestPost({ request, env }) {
       critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
-    const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 84); stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 84) // R-076/R-084: return full checked pool; frontend reveals in tranches
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {
