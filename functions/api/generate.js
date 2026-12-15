@@ -118,7 +118,9 @@ function pickProvider(env) {
 const STARTER_POOL = [
   { provider: "openrouter", model: "anthropic/claude-sonnet-5.5", weight: 3 },
   { provider: "openrouter", model: "deepseek/deepseek-chat", weight: 1 },
-  { provider: "openrouter", model: "google/gemini-3.6-flash", weight: 1 },
+  // R-080: gemini-3.6-flash dropped from code pool — measured pools of
+  // 9-21 names (finish=length, truncated content) vs Sonnet/DeepSeek
+  // 40+. Sonnet now ~75% of sessions when code pool governs.
 ];
 const LAST_RESORT = { provider: "openrouter", model: "openai/gpt-4o-mini" };
 function parsePool(raw) {
