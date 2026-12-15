@@ -1,3 +1,7 @@
+## Latest: R-085 generation round 9 availability-first tranche (2026-12-15) — see RECORD_REGISTER R-085
+- First tranche avail-first from FULL RDAP-resolved pool before reveal (~3s resolve box, skeleton+status; one extra fetch if pool avail <12, 15s guard); Sonnet-only picked pool (DeepSeek/mini fallback attempts only); 4-call fan-out, pool 120/96, return 96, avail-preserving dedupe; trademark tassimo/dentium/ansibly + cross-brief bleed guard. Assets ?v=70, live verified.
+- MEASURED simulated first tranche 3/brief all Sonnet: aggregate 60.0% avail (coffee 56.9, dental 61.1, clothing 83.3, bakery 65.3, tech 33.3), top10 avg 9.1. Cost ~2.1c/fetch, ~1.5 fetches/first tranche. Extra-fetch latency 12-16s dental/tech. Chrome re-benchmark next.
+
 ## Latest: R-084 generation round 8 streaming + dedupe (2026-12-15) — see RECORD_REGISTER R-084
 - Streaming reveal (first paint after 1 fetch + 1.6s RDAP resolve cap; top-up improves unrevealed queue in background with indicator), exact dedupe in merge/select/render (counts unique, adjacent near-dupe suppression, regression PASS), final avail sort (no stranded available), low-supply pool 108 + coffee distinctiveness + RDAP resolve 60. Assets ?v=69, commit e019790, live verified.
 - MEASURED simulated streaming tranche: aggregate 47.1% avail, top10 avg 7.8, duplicates 0, first-pool latency avg ~6.8s (was 20-30s blocking). Tech 29.2%, coffee 33.3%. Cost ~4-6c/session typical. Chrome re-benchmark next.
