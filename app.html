@@ -665,6 +665,27 @@ async function revealTranche(token){
   batchesLoaded++;
   return fresh.length;
 }
+/* R-083: resolve unknown statuses in the queued pool via /api/domain
+   (RDAP only, no AI cost) before spending another generation fetch.
+   Half the returned pool is unchecked (RDAP subrequest cap); those
+   unknowns hide available names the guarantee needs, especially tech. */
+async function resolvePoolUnknowns(token){
+  const cands=poolQueue.filter(n=>n&&n.name&&n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&!n.soup&&!n.risk&&(typeof n.fit!=='number'||n.fit>=6))
+    .sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)).slice(0,40);
+  if(!cands.length)return;
+  const chunks=[];
+  for(let i=0;i<cands.length;i+=20)chunks.push(cands.slice(i,i+20));
+  await Promise.all(chunks.map(async chunk=>{
+    try{
+      const r=await fetch('/api/domain?names='+chunk.map(n=>cleanOf(n.name)).join(',')+'&tlds=com');
+      if(!r.ok)return;
+      const d=await r.json();
+      const byName={};
+      for(const res of (d.results||[]))byName[res.name]=res.status;
+      for(const n of chunk){const st=byName[cleanOf(n.name)];if(st==='avail'||st==='taken')n.domainStatus=st;}
+    }catch(e){/* unknowns stay unknown; top-up loop proceeds */}
+  }));
+}
 async function nextBatch(token){
   if(cancelledTokens.has(token)||token!==genToken)return false;
   if(loadingOwner===token)return false;
@@ -702,6 +723,9 @@ async function nextBatch(token){
       if(names&&names.length)poolQueue.push(...names);
       else if(!poolQueue.length)poolQueue.push(...localBatch());
       else break;
+      // R-083: RDAP-resolve queued unknowns before another AI fetch.
+      const pv=selectTranche(BATCH);
+      if(pv.filter(n=>n.domainStatus==='avail').length<availTarget)await resolvePoolUnknowns(token);
     }
     const revealed=await revealTranche(token);
     return revealed>0;
