@@ -385,6 +385,22 @@ function dictionaryTrap(clean, styleKey){
   if(styleKey==="evocative" && COMMON_WORDS.has(clean)) return true;
   return false;
 }
+// Saturated dictionary filler (R-083): tech batches served Concierge /
+// Madeline / Easeful — plain dictionary words and proper names, almost
+// always registered, zero distinctiveness. In saturated categories a
+// plain dictionary word, proper name, or plain two-common-word compound
+// is a gate failure, not a candidate.
+const SATURATED_FILLER = new Set(["concierge","madeline","madeleine","easeful","respite","serenity","tranquil","harmony","clarity","summit","beacon","harbor","harbour","haven","meadow","willow","ember","cove","lark","fern","atlas","orbit","nova","pulse","vertex","zenith","apex","onyx","quartz","velvet","marble","copper","silver","golden","crystal","diamond","emerald","ruby","pearl","ivory","amber","coral","jade","opal","flint","slate","granite","valley","canyon","peak","ridge","shore","coast","grove","field","stone","river","ocean","cloud","storm","breeze","flame","spark","glow","bloom","petal","leaf","root","branch","acorn","birch","maple","sage","mint","olive","lemon","peach","plum","berry","honey","sugar","spice","cream","helper","assistant","support","service","services","solution","solutions","system","systems","digital","global","premier","prime","elite","pinnacle","venture","capital","partners","consulting","advisory","management","technologies","technology","software","platform","network","connect","bridge","pathway","gateway","portal","core","edge","point","zone","space","place","works","studio","group","collective","company","enterprise","industries","international","eleanor","isabella","olivia","sophia","ava","mia","amelia","harper","evelyn","abigail","ella","scarlett","grace","chloe","victoria","riley","aria","lily","aubrey","zoey","penelope","hannah","nora","camila","madison","luna","savannah","brooklyn","bella","claire","skylar","lucy","paisley","everly","anna","caroline","nova","emilia","stella","maya","valentina","isla","eliana","quinn","nevaeh","ivy","sadie","piper","ruby","serenity","autumn","adeline","hailey","gianna","isabelle","eliana","valeria","kennedy","samantha","maya","willow","kinsley","naomi","aaliyah","elena","sarah","ariana","allison","gabriella","alice","madelyn","cora","ruby","eva","serenity","autumn","adeline","hailey","gianna","valentina","isla","eliana","quinn","nevaeh","ivy","sadie","piper","lydia","alexa","josephine","emery","julia","delilah","arianna","vivian","kaylee","sophie","brielle","madeline","peyton","rylee","clara","hadley","melanie","mackenzie","reagan","adalynn","liliana","aubree","jade","katherine","isabelle","natalia","raelynn","maria","athena","andrea","leilani","jasmine","lyla","margaret","alyssa","aryanna","norah","khloe","kaylee","eden","rose","ailani","lilliana","adelyn","arya","norah","khloe","kaylee","eden","rose"]);
+const PLAIN_WORDS = new Set([...SATURATED_FILLER, ...["message","inbox","mail","send","receive","light","desk","bright","clear","calm","kind","warm","quick","fast","easy","simple","smart","bright","clear","calm","kind","warm","happy","glad","joy","cheer","smile","sunny","fresh","pure","true","real","good","best","great","super","mega","ultra","hyper","meta","omni","poly","micro","macro","nano","tech","soft","ware","data","code","byte","pixel","node","logic","vector","signal","circuit","quantum","cloud","stack","grid","loop","wave","flow","sync","base","spot","forge","path","lane","port","deck","hub","lab","labs","pro","go","up","ly","fy","ify","ster","wise","nest","haven","home","house","room","door","key","lock","shield","guard","safe","secure","trust","honest","loyal","royal","noble","grand","major","minor","alpha","beta","omega","delta","gamma","sigma","theta","lambda","zeta","kappa","iota","mu","nu","xi","pi","rho","tau","phi","chi","psi"]]);
+function saturatedFiller(clean){
+  if(SATURATED_FILLER.has(clean) || COMMON_WORDS.has(clean)) return true;
+  // Plain two-common-word compound (EasefulDesk, CalmSupport pattern):
+  // both halves plain words = descriptive, registered, filler.
+  for(let i=3;i<=clean.length-3;i++){
+    if(PLAIN_WORDS.has(clean.slice(0,i)) && PLAIN_WORDS.has(clean.slice(i))) return true;
+  }
+  return false;
+}
 // Fit score (R-056): how well a name belongs to THIS brief. Model ordering
 // is the strongest signal (it saw the brief); morpheme overlap, sound and
 // length refine it. Range roughly 0..24; availability adds separately.
@@ -541,7 +557,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
-  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["ansible", null], ["hearsay", null], ["luminar", null], ["threadtheory", null], ["thread theory", null], ["hubspot", null], ["salesforce", null], ["zendesk", null], ["intercom", null], ["freshdesk", null], ["helpscout", null], ["drift", ["chat","support","software"]], ["crisp", ["chat","support","software"]], ["tawk", null], ["livechat", null], ["olark", null], ["gorgias", null], ["kustomer", null], ["frontapp", null], ["missive", null], ["superhuman", null], ["linear", ["software","app","tech"]], ["vercel", null], ["netlify", null], ["supabase", null], ["firebase", null], ["mongodb", null], ["snowflake", null], ["datadog", null], ["sentry", ["software","app","tech"]], ["atlassian", null], ["asana", null], ["monday", ["work","project","software"]], ["clickup", null], ["airtable", null], ["webflow", null], ["framer", ["design","web","software"]], ["canva", null], ["figma", null], ["miro", ["board","collab","software"]], ["loom", ["video","record","software"]], ["calendly", null], ["typeform", null], ["stripe", ["pay","fintech","billing"]], ["square", ["pay","pos","fintech"]], ["adyen", null], ["plaid", null], ["brex", null], ["ramp", ["fintech","card","expense"]], ["mercury", ["bank","fintech"]], ["revolut", null], ["wise", ["money","transfer","fintech"]], ["n26", null], ["monzo", null], ["starling", ["bank","fintech"]], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
+  ["clarityn", null], ["tenable", null], ["ovenly", null], ["cinnabon", null], ["panera", null], ["chipotle", null], ["sweetgreen", null], ["dominos", null], ["crumbl", null], ["levain", ["bakery","bread","cookie","cafe","coffee"]], ["milkbar", null], ["momofuku", null], ["bluebottle", null], ["dutchbros", null], ["nothingbundt", null], ["insomniacookies", null], ["magnolia", ["bakery","cake","cupcake"]], ["shakeshack", null], ["pizzahut", null], ["pretamanger", null], ["greggs", ["bakery","food","cafe"]], ["timhortons", null], ["dunkin", null], ["krispykreme", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["ansible", null], ["hearsay", null], ["luminar", null], ["threadtheory", null], ["thread theory", null], ["hubspot", null], ["salesforce", null], ["zendesk", null], ["intercom", null], ["freshdesk", null], ["helpscout", null], ["drift", ["chat","support","software"]], ["crisp", ["chat","support","software"]], ["tawk", null], ["livechat", null], ["olark", null], ["gorgias", null], ["kustomer", null], ["frontapp", null], ["missive", null], ["superhuman", null], ["linear", ["software","app","tech"]], ["vercel", null], ["netlify", null], ["supabase", null], ["firebase", null], ["mongodb", null], ["snowflake", null], ["datadog", null], ["sentry", ["software","app","tech"]], ["atlassian", null], ["asana", null], ["monday", ["work","project","software"]], ["clickup", null], ["airtable", null], ["webflow", null], ["framer", ["design","web","software"]], ["canva", null], ["figma", null], ["miro", ["board","collab","software"]], ["loom", ["video","record","software"]], ["calendly", null], ["typeform", null], ["stripe", ["pay","fintech","billing"]], ["square", ["pay","pos","fintech"]], ["adyen", null], ["plaid", null], ["brex", null], ["ramp", ["fintech","card","expense"]], ["mercury", ["bank","fintech"]], ["revolut", null], ["wise", ["money","transfer","fintech"]], ["n26", null], ["monzo", null], ["starling", ["bank","fintech"]], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -608,16 +624,23 @@ function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0) + Ma
 // names sink below every clean tier however available they are, and a
 // genuinely irrelevant available name (fit < 5) does not lead.
 function rankTier(c) {
-  if (c._critFlag) return 3; // R-082 critique-flagged soup/off-brief/trademark
-  // R-081: clothing top-10 was 60% taken while available good names sat
-  // at #20-24. Available strong-fit first; taken only when exceptional.
-  if (c._risk || c._soup || c._trunc || c._dictTrap) return 3;
-  if (c._status === "avail" && c._fit >= 8) return 0;
-  if (c._status === "avail" && c._fit >= 7) return 1;
-  if (c._status === "unknown" && c._fit >= 12) return 1;
-  if (c._status === "taken" && c._fit >= 17) return 1; // only exceptional taken fits near the top
-  if (c._fit < 7) return 3; // weak-fit names never lead, available or not
-  return 2;
+  // R-083 HARD availability tiers: critique adjustment (in composite)
+  // can only order names WITHIN a tier — tier separation is 1000 points
+  // in tieredScore, critique swing is capped far below that, so a taken
+  // name can NEVER be critique-promoted above an available strong-fit
+  // name. Round 6 regression: taken = 40% of top-10 slots, coffee top-4
+  // all taken, because taken fit>=17 shared tier 1 with available names
+  // and critique score overrode the availability bonus.
+  if (c._critFlag || c._risk) return 4; // critique-flagged / trademark: hard demote
+  if (c._soup || c._trunc || c._dictTrap || c._satFiller) return 4;
+  if (c._fit < 5) return 4; // weak-fit never leads, available or not
+  if (c._status === "avail" && c._fit >= 8) return 0;   // available strong-fit
+  if (c._status === "avail" && c._fit >= 6) return 1;   // available moderate-fit
+  if (c._status === "unknown" && c._fit >= 13) return 1; // may resolve available
+  if (c._status === "taken" && c._fit >= 18) return 2;   // exceptional taken: inspiration, below available
+  if (c._status === "unknown" && c._fit >= 9) return 2;
+  if (c._status === "avail") return 2;                   // available weak-fit still above taken filler
+  return 3;
 }
 function tieredScore(c) { return -rankTier(c) * 1000 + composite(c); }
 function greedyOrder(list, scoreFn) {
@@ -777,7 +800,7 @@ export async function onRequestPost({ request, env }) {
       `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
-      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
       `SPELLING AND SOUND: every name must read cleanly aloud with no spelling stumble — no double-vowel-plus-e endings (Softoothe pattern), no dropped letters (Fulcloth pattern), no awkward respellings a customer would misread (Ansawell pattern). Banned fashionable endings: -oro, -aire, -voir, -lume.`,
       batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
       /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
@@ -788,7 +811,7 @@ export async function onRequestPost({ request, env }) {
       `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
-      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. Distinctive length and unusual morpheme blends are how availability happens in this namespace.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. Distinctive length and unusual morpheme blends are how availability happens in this namespace. BANNED FILLER: plain dictionary words, proper first names and plain two-common-word compounds (Concierge, Madeline, Easeful, Respite, CalmSupport pattern) — registered, unownable, instant failures. Every name must be a coined invention a trademark search could clear.` : "",
       `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -873,6 +896,8 @@ export async function onRequestPost({ request, env }) {
         + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero|ent|ence|ari|ory|lith|lyt|vire|exe)$/.test(c._clean) ? 18 : 0) // latin-SaaS trap, usually taken (R-076/R-077)
         + (SATURATED_RE.test(words.join(" ")) && /^(task|work|flow|plan|sync|clear|smart|stream|opti|celer|effi)/.test(c._clean) ? 14 : 0); // overused tech roots (R-077)
       c._dictTrap = dictionaryTrap(c._clean, b.style);
+      c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && saturatedFiller(c._clean); // R-083
+      c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
       c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
       c._root = rootKey(c._clean, words);
       c._tail = tailKey(c._clean);
@@ -891,6 +916,7 @@ export async function onRequestPost({ request, env }) {
         + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -8 : 0)
         + (COMMON_WORDS.has(c._clean) ? -10 : 0)
         + (c._dictTrap ? -16 : 0) // R-081 don't spend RDAP checks on dictionary filler
+        + (c._satFiller ? -25 : 0) // R-083 saturated dictionary filler: no RDAP spend
         + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
@@ -936,8 +962,8 @@ export async function onRequestPost({ request, env }) {
           const r = Math.min(5, Math.max(1, +(Array.isArray(s)?s[1]:s.r) || 3)), a2 = Math.min(5, Math.max(1, +(Array.isArray(s)?s[2]:s.a) || 3)), pp = Math.min(5, Math.max(1, +(Array.isArray(s)?s[3]:s.p) || 3));
           const flagRaw = Array.isArray(s) ? s[4] : s.f;
           c._crit = Math.round(((r*0.5 + a2*0.3 + pp*0.2)) * 10) / 10;
-          c._critAdj = Math.round((c._crit - 3) * 7 * 10) / 10; // +-14 swing vs fit spread
-          if (flagRaw && (/soup|off|tm/.test(String(flagRaw)) || [1,2,3].includes(+flagRaw))) { c._critFlag = String(flagRaw); c._critAdj -= 25; }
+          c._critAdj = Math.max(-18, Math.min(10, Math.round((c._crit - 3) * 7 * 10) / 10)); // R-083 capped: orders WITHIN availability tier only
+          if (flagRaw && (/soup|off|tm/.test(String(flagRaw)) || [1,2,3].includes(+flagRaw))) { c._critFlag = String(flagRaw); c._critAdj -= 25; if (+flagRaw === 3 || /tm/.test(String(flagRaw))) c._risk = c._risk || "critique-tm"; } // R-083 tm flag = hard demote
           if (r <= 2) c._critAdj -= 10; // off-brief however available
           applied++;
         }
@@ -953,16 +979,22 @@ export async function onRequestPost({ request, env }) {
     // swapping in available fits above the fit floor, never soup, never
     // trademark risks, never irrelevant names.
     const ordered = greedyOrder(candidates, c => tieredScore(c));
-    const quota = Math.min(Math.ceil(count * 0.5), 12); // R-081: half the first tranche available when pool allows
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._critFlag && c._fit >= 7;
+    // R-083 HARD GUARANTEE: first tranche >=50% available and top-10
+    // >=8 available whenever the checked pool can supply them. Swap-ins
+    // are clean available names only (never soup/trademark/filler);
+    // swap-outs are the lowest-ranked non-available names. Attribute
+    // quota: every brief attribute >=3 names in the first tranche
+    // where the pool allows (second-clause coverage, round 6: 2/5).
+    const quota = Math.min(Math.ceil(count * 0.5), 12);
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._satFiller && !c._critFlag && c._fit >= 6;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
-    let availInBatch = selected.filter(c => c._status === "avail").length;
-    if (availInBatch < quota) {
-      const swapIns = rest.filter(cleanAvail).sort((a, z) => z._fit - a._fit);
-      for (const cand of swapIns) {
-        if (availInBatch >= quota) break;
-        // Replace the lowest-ranked non-available selected name.
+    const availCount = list => list.filter(c => c._status === "avail").length;
+    const swapInAvail = (target) => {
+      let guard = 0;
+      while (availCount(selected) < target && guard++ < 40) {
+        const cand = rest.filter(cleanAvail).sort((a, z) => tieredScore(z) - tieredScore(a))[0];
+        if (!cand) break;
         let replaceI = -1;
         for (let i = selected.length - 1; i >= 0; i--) {
           if (selected[i]._status !== "avail") { replaceI = i; break; }
@@ -971,13 +1003,58 @@ export async function onRequestPost({ request, env }) {
         rest.push(selected[replaceI]);
         selected[replaceI] = cand;
         rest.splice(rest.indexOf(cand), 1);
-        availInBatch++;
+      }
+    };
+    swapInAvail(quota);
+    // Attribute quota swaps (preserve availability quota).
+    const attrCounts = () => {
+      const m = new Map();
+      for (const c of selected) for (const gi of (c._attrGroups || [])) m.set(gi, (m.get(gi) || 0) + 1);
+      return m;
+    };
+    for (let gi = 0; gi < (attrs.groups || []).length; gi++) {
+      let guard = 0;
+      while ((attrCounts().get(gi) || 0) < 3 && guard++ < 6) {
+        const cand = rest.filter(c => (c._attrGroups || []).includes(gi) && !c._risk && !c._critFlag && !c._satFiller)
+          .sort((a, z) => (cleanAvail(z) - cleanAvail(a)) || tieredScore(z) - tieredScore(a))[0];
+        if (!cand) break;
+        // Replace a selected name that carries no scarce attribute and
+        // whose removal keeps the availability quota intact.
+        const counts = attrCounts();
+        let replaceI = -1;
+        for (let i = selected.length - 1; i >= 0; i--) {
+          const c = selected[i];
+          if ((c._attrGroups || []).includes(gi)) continue;
+          if ((c._attrGroups || []).some(g => (counts.get(g) || 0) <= 3)) continue;
+          if (c._status === "avail" && cand._status !== "avail" && availCount(selected) <= quota) continue;
+          replaceI = i; break;
+        }
+        if (replaceI < 0) break;
+        rest.push(selected[replaceI]);
+        selected[replaceI] = cand;
+        rest.splice(rest.indexOf(cand), 1);
       }
     }
-    candidates = [
-      ...greedyOrder(selected, c => tieredScore(c)),
-      ...greedyOrder(rest, c => tieredScore(c)),
-    ];
+    swapInAvail(quota); // attribute swaps must not break the guarantee
+    // Display order: tiered greedy, then positional top-10 enforcement.
+    let display = greedyOrder(selected, c => tieredScore(c));
+    const topTarget = Math.min(8, display.filter(cleanAvail).length + rest.filter(cleanAvail).length, 10);
+    if (display.slice(0, 10).filter(c => c._status === "avail").length < topTarget) {
+      // Pull available names from below the fold (or rest) into top-10
+      // slots held by non-available names, preserving relative order.
+      const below = display.slice(10).filter(c => c._status === "avail");
+      const fromRest = rest.filter(cleanAvail).sort((a, z) => tieredScore(z) - tieredScore(a));
+      const pull = [...below, ...fromRest];
+      for (let i = 9; i >= 0 && pull.length; i--) {
+        if (display.slice(0, 10).filter(c => c._status === "avail").length >= topTarget) break;
+        if (display[i]._status === "avail") continue;
+        const cand = pull.shift();
+        const belowI = display.indexOf(cand);
+        if (belowI >= 10) { display[belowI] = display[i]; display[i] = cand; }
+        else { rest.push(display[i]); display[i] = cand; rest.splice(rest.indexOf(cand), 1); }
+      }
+    }
+    candidates = [...display, ...greedyOrder(rest, c => tieredScore(c))];
     // Drop near-duplicates from the returned pool entirely (Espressia/
     // Espressi pattern) — keep the higher-ranked of each pair (R-076).
     const deduped = [];
@@ -999,8 +1076,8 @@ export async function onRequestPost({ request, env }) {
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 72) // R-076: return full checked pool; frontend reveals in tranches
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}) }));
-    return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, stats, diag });
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
+    return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
     return Response.json({ error: "ai provider error" }, { status: 502 });

@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=67"></script>
-<script src="cards.js?v=67"></script>
+<script src="generator.js?v=68"></script>
+<script src="cards.js?v=68"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -471,6 +471,7 @@ async function fetchBatch(token){
       const d=await r.json();
       if(!d.names||!d.names.length)throw new Error('empty');
       showModelTag(d);
+      if(Array.isArray(d.attributes))window._nlAttrLines=d.attributes; // R-083 attribute quota
       return d.names;
     })();
     // Race a plain deadline too: even if the fetch promise never settles
@@ -544,17 +545,21 @@ function nearDupeFE(a,b){
   return false;
 }
 function tierOf(n){
-  // R-081 mirror of server rankTier: available strong-fit first,
-  // taken only when exceptional (clothing top-10 was 60% taken).
+  // R-083 mirror of server hard availability tiers: critique score
+  // (inside n.score) orders WITHIN a tier only — a taken name can
+  // never outrank an available strong-fit name. Round 6: taken took
+  // 40% of top-10 slots when taken shared tier 1 with available.
   const clean=cleanOf(n.name);
-  if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 3;
+  if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 4;
   const f=typeof n.fit==='number'?n.fit:8;
+  if(f<5)return 4;
   if(n.domainStatus==='avail'&&f>=8)return 0;
-  if(n.domainStatus==='avail'&&f>=7)return 1;
-  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=12)return 1;
-  if(n.domainStatus==='taken'&&f>=17)return 1;
-  if(f<7)return 3;
-  return 2;
+  if(n.domainStatus==='avail'&&f>=6)return 1;
+  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=13)return 1;
+  if(n.domainStatus==='taken'&&f>=18)return 2;
+  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=9)return 2;
+  if(n.domainStatus==='avail')return 2;
+  return 3;
 }
 function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
@@ -589,6 +594,63 @@ function selectTranche(limit){
   // R-081: display order = tier/orderScore, not selection order —
   // diversity caps must not strand available names at #20-24.
   picked.sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
+  // R-083 HARD GUARANTEE: tranche >=50% available (12/24) and top-10
+  // >=8 available whenever the queued pool can supply clean available
+  // names — swap them in over non-available picks (diversity caps and
+  // critique score must not strand them). Attribute quota: every
+  // brief attribute >=3 in the first tranche where pool allows.
+  const cleanAvail=n=>n.domainStatus==='avail'&&tierOf(n)<=1&&!n.soup&&!n.risk;
+  const availIn=list=>list.filter(n=>n.domainStatus==='avail').length;
+  const unpicked=()=>ordered.filter(n=>!picked.includes(n));
+  const swapInAvail=target=>{
+    let guard=0;
+    while(availIn(picked)<target&&guard++<40){
+      const cand=unpicked().filter(cleanAvail).sort((a,b)=>orderScore(b)-orderScore(a))[0];
+      if(!cand)break;
+      let ri=-1;
+      for(let i=picked.length-1;i>=0;i--){if(picked[i].domainStatus!=='avail'){ri=i;break;}}
+      if(ri<0)break;
+      picked[ri]=cand;
+    }
+    picked.sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
+  };
+  swapInAvail(Math.min(Math.ceil(limit*0.5),12));
+  if(batchesLoaded===0&&totalShown===0&&Array.isArray(window._nlAttrLines)){
+    const counts=()=>{const m={};for(const n of picked)for(const gi of (n.attrs||[]))m[gi]=(m[gi]||0)+1;return m;};
+    for(let gi=0;gi<window._nlAttrLines.length;gi++){
+      let guard=0;
+      while((counts()[gi]||0)<3&&guard++<6){
+        const cand=unpicked().filter(n=>(n.attrs||[]).includes(gi)&&!n.soup&&!n.risk)
+          .sort((a,b)=>(cleanAvail(b)-cleanAvail(a))||orderScore(b)-orderScore(a))[0];
+        if(!cand)break;
+        const c=counts();let ri=-1;
+        for(let i=picked.length-1;i>=0;i--){
+          const n=picked[i];
+          if((n.attrs||[]).includes(gi))continue;
+          if((n.attrs||[]).some(g=>(c[g]||0)<=3))continue;
+          if(n.domainStatus==='avail'&&cand.domainStatus!=='avail'&&availIn(picked)<=12)continue;
+          ri=i;break;
+        }
+        if(ri<0)break;
+        picked[ri]=cand;
+      }
+    }
+    picked.sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
+    swapInAvail(Math.min(Math.ceil(limit*0.5),12));
+  }
+  // Top-10 positional enforcement (>=8 available when pool supplies).
+  const topTarget=Math.min(8,availIn(picked)+unpicked().filter(cleanAvail).length,10);
+  if(availIn(picked.slice(0,10))<topTarget){
+    const pull=[...picked.slice(10).filter(n=>n.domainStatus==='avail'),
+                ...unpicked().filter(cleanAvail).sort((a,b)=>orderScore(b)-orderScore(a))];
+    for(let i=9;i>=0&&pull.length;i--){
+      if(availIn(picked.slice(0,10))>=topTarget)break;
+      if(picked[i].domainStatus==='avail')continue;
+      const cand=pull.shift(), bi=picked.indexOf(cand);
+      if(bi>=10){picked[bi]=picked[i];picked[i]=cand;}
+      else picked[i]=cand;
+    }
+  }
   return picked;
 }
 async function revealTranche(token){
@@ -609,24 +671,24 @@ async function nextBatch(token){
   loadingOwner=token; fetching=true;
   const startedAt=Date.now();
   const isFirst=batchesLoaded===0&&totalShown===0;
-  const availTarget=isFirst?8:6; // first tranche >=8 avail; later >=25%
+  const availTarget=isFirst?12:8; // R-083 first tranche >=50% avail (12/24), later >=8; tech/saturated included — extra fetch until target or budget
   try{
     // Fetch budget (R-079): before the FIRST reveal, at most one extra
     // availability top-up pool (2 fetches total, clearly indicated).
     // Later tranches: at most one fetch, and only if the queued pool
     // cannot fill the tranche. Nothing auto-fetches on a timer.
-    const maxFetches=isFirst?3:2; // R-080: top-up until tranche fills 24 (was shrinking to 18/21)
+    const maxFetches=isFirst?4:3; // R-083 stronger availability top-up (extra fetch if tranche avail < target); cost-bounded by MAX_FETCHES
     for(let attempt=0;attempt<maxFetches;attempt++){
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       const preview=selectTranche(BATCH);
-      const avail=preview.filter(n=>n.domainStatus==='avail'&&tierOf(n)===0).length; // clean available in tranche
+      const avail=preview.filter(n=>n.domainStatus==='avail').length; // R-083 all available in tranche (guarantee is on shown tranche)
       const full=preview.length>=BATCH;
       if(full&&avail>=availTarget)break;
       // R-081: later tranches also top up for availability (target
       // >=25% = 6/24) with at most one extra fetch — scroll batches
       // decayed to 6.3% available dictionary filler. maxFetches=2
       // bounds this to a single extra pool per tranche.
-      if(attempt>0&&Date.now()-startedAt>14000)break; // latency guard
+      if(attempt>0&&Date.now()-startedAt>(isFirst?22000:16000))break; // latency guard (R-083 first tranche may top up longer)
       if(fetchCount>=MAX_FETCHES)break;
       if(isFirst&&attempt===1)$('first-load-text').textContent='Checking more names for available .coms…';
       let names=null;
