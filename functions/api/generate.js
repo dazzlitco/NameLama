@@ -394,6 +394,11 @@ const SATURATED_FILLER = new Set(["concierge","madeline","madeleine","easeful","
 const PLAIN_WORDS = new Set([...SATURATED_FILLER, ...["message","inbox","mail","send","receive","light","desk","bright","clear","calm","kind","warm","quick","fast","easy","simple","smart","bright","clear","calm","kind","warm","happy","glad","joy","cheer","smile","sunny","fresh","pure","true","real","good","best","great","super","mega","ultra","hyper","meta","omni","poly","micro","macro","nano","tech","soft","ware","data","code","byte","pixel","node","logic","vector","signal","circuit","quantum","cloud","stack","grid","loop","wave","flow","sync","base","spot","forge","path","lane","port","deck","hub","lab","labs","pro","go","up","ly","fy","ify","ster","wise","nest","haven","home","house","room","door","key","lock","shield","guard","safe","secure","trust","honest","loyal","royal","noble","grand","major","minor","alpha","beta","omega","delta","gamma","sigma","theta","lambda","zeta","kappa","iota","mu","nu","xi","pi","rho","tau","phi","chi","psi"]]);
 function saturatedFiller(clean){
   if(SATURATED_FILLER.has(clean) || COMMON_WORDS.has(clean)) return true;
+  // Obvious SaaS coinages (Assisto/Supporto/Customa/Instanta class):
+  // short -a/-o endings and generic -mate/-wise/-ly tails are registered
+  // filler in saturated namespaces — don't spend RDAP checks on them.
+  if(clean.length<=10 && /(a|o)$/.test(clean)) return true;
+  if(clean.length<=11 && /(mate|wise|ly)$/.test(clean)) return true;
   // Plain two-common-word compound (EasefulDesk, CalmSupport pattern):
   // both halves plain words = descriptive, registered, filler.
   for(let i=3;i<=clean.length-3;i++){
@@ -729,7 +734,15 @@ export async function onRequestPost({ request, env }) {
       picked: null, attempts: [] };
     let attempts;
     if (pool) {
-      const picked = pickFromPool(pool, b.session);
+      let picked = pickFromPool(pool, b.session);
+      // R-083: saturated categories (tech/SaaS) always route to Sonnet
+      // when available — DeepSeek tech sessions measured 4/24 available
+      // with obvious taken coinages vs Sonnet 11/24 in the same run.
+      const briefText0 = ((b.keywords||[]).join(" ") + " " + (b.description||""));
+      if (SATURATED_RE.test(briefText0)) {
+        const sonnet = pool.find(e => /claude-sonnet/.test(e.model));
+        if (sonnet) picked = sonnet;
+      }
       diag.picked = picked.model;
       attempts = [picked, ...pool.filter(e => e !== picked)].slice(0, 3); // R-080: try whole pool before local fallback
       // R-079: when the code starter pool governs (AI_POOL unset), mini
