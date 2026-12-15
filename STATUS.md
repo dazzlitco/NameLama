@@ -1,3 +1,6 @@
+## Latest: R-090 round 13 wipe+supply fix (2026-12-15) — see RECORD_REGISTER R-090
+- Wipe guard (rescue renders replacement before removing fallback, >=12 or keep both; skeleton-only removal), crematory/funeral semantic screen, tech generic Autoserve/Resolvee ban + distinctive check-score, pool 80/64 in 2 calls, latency boxes cut (reveal <=10s target). Assets ?v=75, code e89e67c. Measured 6-fetch cap, see R-090.
+
 ## Latest: R-089 round 12 cost+quality reset (2026-12-15) — SHIPPED, see RECORD_REGISTER R-089
 - 2 calls/fetch (was 3), prompt 11,300->4,200 chars, pool 64/56, critique only if avail<8 with cheap DeepSeek critic, top-up only <8 avail, 5-min brief cache ($0 repeats). Assets ?v=74, commit 38b047d, live verified Sonnet.
 - MEASURED exactly 10 AI fetches: latency 3.5-4.7s, top10 avail avg 7.3, avail 36.6% undercounted (sandbox RDAP failures; frontend resolves in-browser). Cost est ~1.5-2.1c/first-tranche session vs 6-7c peak before (~2-3x cheaper). User key limit $20 — minimise testing burn, single-pass Chrome benchmark next.
