@@ -1,3 +1,7 @@
+## Latest: R-087 generation round 11 integrity+relevance (2026-12-15) — SHIPPED, see RECORD_REGISTER R-087
+- Avail-monotonic sort no exceptions, counts derived from badges, always-24 top-up, second-clause quota/weighting (top10 >=3), prefix3 family cap <=2, semantic-drip screen (roster/crusty/kettle/sycophant + critique flag5). Assets ?v=72, commit 120ca82, live both hosts verified.
+- MEASURED simulated tranche with top-up 2/brief: aggregate 70.0% avail, top10 10.0, second-clause top10 9.1, mono/prefix/24-count all pass, latency 4.1-8.9s. Chrome re-benchmark next.
+
 ## Latest: R-086 generation round 10 speed+semantic (2026-12-15) — SHIPPED, see RECORD_REGISTER R-086
 - Progressive reveal (3 calls, pool 90/72, soft deadline 2@2.2s, RDAP 1.6s, critique top18/skip>3.5s/1.8s race; frontend resolve early-exit >=12 clean avail, 1.8s box, extra fetch <6s/10s guard), semantic negative tier4 (carrion/pain/-oma/gentile class + critique flag4), soundalike trademark (Tendesk~Zendesk), premium anti-words + length penalty, monotonic tail sort. Assets ?v=71.
 - User approved push 2026-12-15; commit 0292f43, live ?v=71 verified both hosts, Sonnet serving poolSource=code. MEASURED simulated single-fetch tranche 2/brief: aggregate 55.4% avail top10 8.9, fetch+resolve ~4.0-6.2s (targets met); dental 25% weakest. Cost ~1.6c/Sonnet fetch.
