@@ -206,3 +206,29 @@ section[id]{scroll-margin-top:86px}
 .pop-card:hover{border-color:#B5EA29;transform:translateY(-2px)}
 @media(max-width:900px){.pop-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:480px){.pop-grid{grid-template-columns:1fr}}
+
+/* R-095 responsive hardening */
+.bubbles{overflow:visible}
+.why-top,.sec-inner{min-width:0}
+.gcard{width:min(430px,86vw)}
+.demo-bar{flex-wrap:wrap}
+.demo-bar input{min-width:0;flex:1 1 220px}
+@media(max-width:980px){.gcard{width:min(330px,86vw)}}
+@media(max-width:640px){
+ .bubbles{height:400px;transform:scale(.68);margin-top:-34px;margin-bottom:-34px}
+ .hero-copy h1{font-size:38px}
+ .stage{min-height:320px}
+ .why-bar{flex-direction:column}
+ .why-bar .btn{width:100%}
+}
+@media(max-width:420px){
+ .bubbles{transform:scale(.58);margin-top:-52px;margin-bottom:-52px}
+ .hero-copy h1{font-size:34px}
+ .stage-card{width:min(250px,82vw);height:min(250px,82vw)}
+}
+@media(max-width:640px){.why-cols{grid-template-columns:1fr}.why-widget{padding:18px 14px}.why-card .why-list{min-height:0}}
+.why-top{overflow:clip}
+@media(max-width:420px){.bubbles{transform:scale(.52)}}
+.section{overflow-x:clip}
+.studio>*{min-width:0}
+@media(max-width:560px){.brand-card{padding:24px 18px}.studio{gap:18px}}

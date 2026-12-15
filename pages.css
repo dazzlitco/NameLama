@@ -103,3 +103,18 @@ footer .flinks a{margin:0 10px}
 .cat-card:hover{border-color:#074539;box-shadow:0 10px 26px rgba(7,69,57,.12)}
 @media(max-width:760px){.cat-grid,.cat-cards{grid-template-columns:1fr 1fr}.cat-form{flex-direction:column}.page-hero h1{font-size:34px}}
 @media(max-width:460px){.cat-grid,.cat-cards{grid-template-columns:1fr}}
+
+/* R-095 responsive hardening */
+.ds-form input{min-width:0}
+.ds-row{gap:12px;flex-wrap:wrap}
+.page-hero h1{font-size:clamp(30px,6vw,44px);overflow-wrap:break-word}
+.cat-form input{min-width:0}
+@media(max-width:560px){
+ .ds-form{flex-direction:column}
+ .ds-form .btn{width:100%}
+ .sim-grid{grid-template-columns:1fr}
+ .lm-wrap{padding:32px 14px 56px}
+ .ds-wrap,.prose{padding-left:16px;padding-right:16px}
+}
+.icon-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+.icon-cell{min-width:0}

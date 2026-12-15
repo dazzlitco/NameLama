@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&display=swap');
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0A2019;background:#fff}
 a{color:#074539;text-decoration:none}
 header{position:sticky;top:0;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid #eee;z-index:20}
@@ -276,3 +275,24 @@ input[type=range].wiz-range{width:100%;accent-color:#074539;height:28px}
 @media(max-width:760px){.home-nav{display:none}header .nav{gap:12px}header .nav>.btn{padding:10px 16px;font-size:14px;white-space:nowrap}.app-nav{font-size:13px;white-space:nowrap}}
 @media(max-width:480px){.app-nav{font-size:12px}.app-home{display:none}.logo .logo-img{height:28px}}
 @media(max-width:360px){.app-nav{font-size:11.5px}.logo .logo-img{height:24px}header .nav{padding:10px 12px}}
+
+/* R-095 responsive/a11y hardening */
+html,body{overflow-x:clip;max-width:100%}
+img,video,svg{max-width:100%}
+.heroform input,.demo-bar input,.why-bar input,.ds-form input,.cat-form input{min-width:0}
+:focus-visible{outline:3px solid #0E8563;outline-offset:2px;border-radius:4px}
+.btn,button{min-height:44px}
+.foot-col a{display:inline-block;padding:6px 0;min-height:32px}
+@media(max-width:560px){
+ .nav{padding:12px 14px;gap:10px}
+ header .nav>.btn{padding:10px 14px;font-size:13.5px}
+ .foot-grid{grid-template-columns:1fr 1fr;gap:24px 16px}
+ .heroform{flex-direction:column}
+ .heroform .btn{width:100%}
+}
+@media(max-width:380px){
+ .foot-grid{grid-template-columns:1fr}
+ .logo .logo-img{height:26px}
+ header .nav>.btn{padding:9px 11px;font-size:12.5px}
+}
+@media(max-width:420px){.app-nav a:last-child{display:none}}

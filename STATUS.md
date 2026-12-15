@@ -1,3 +1,8 @@
+## Latest: R-095 responsive + technical SEO + QA (2026-12-15) — see RECORD_REGISTER R-095
+- Headless overflow 10 page types x 7 widths (320-1280): side deformation fixed (why-cols, bubbles, studio, app-nav, ds-form, icon-grid); post-fix scrollWidth==innerWidth all combos, zero JS errors. Assets ?v=80.
+- SEO/QA: soft-404 fixed (404.html noindex), 97 category titles shortened ≤65, JSON-LD on 5 missing pages, theme-color+font preconnect 148 pages, @import removed, _headers cache/security, builders updated. Canonicals/sitemap(148)/llms/H1/alt/links verified clean; www+https 301, pages.dev noindex retained.
+- Zero AI spend. Owner: resubmit sitemap in GSC/Bing (titles changed), spot-check real devices.
+
 ## Latest: R-094 v2.1 re-rank + pool/check supply (2026-12-15) — see RECORD_REGISTER R-094
 - Chrome gate R-093 FAIL avail (reveal 30.8%, final 38.1% vs >=45%; relevance 4.40 PASS, zero wipe/fallback PASS): improving appended avail at 25+, never re-ranked. Fix: resortAllAvailFirst (avail into first tranche/top, placeholder-anchor, count monotonic, saved/liked pinned), improving target 12 + up to 2 top-up fetches, reveal resolve box 2.6s, distinctive-first RDAP check order, clothing low-supply + saturated prompt, tech generic check-score demotion. Assets ?v=79, code b1b2d05 live both hosts.
 - TEST DOM-shim resort PASS (first24 avail 12, top10 9, pin preserved, count 32). MEASURED 8-fetch cap: bakery simFirst24 18, coffee 13, clothing 16, tech 1 (poolAvail 1/37, weakest), dental truncated unmeasured; lat 3.7-4.4s, Sonnet no fallback.

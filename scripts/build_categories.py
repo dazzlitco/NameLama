@@ -75,12 +75,12 @@ def faqs(c):
     ]
 
 def head(title, desc, url, schema):
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#074539">
 <title>{esc(title)}</title><meta name="description" content="{esc(desc)}">
 <link rel="canonical" href="{url}"><meta property="og:type" content="website"><meta property="og:site_name" content="NameLama"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}"><meta property="og:url" content="{url}"><meta property="og:image" content="{BASE}/og-image?v=2"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{esc(title)}"><meta name="twitter:description" content="{esc(desc)}"><meta name="twitter:image" content="{BASE}/og-image?v=2">
 <script type="application/ld+json">{json.dumps(schema)}</script>
 {GA}
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=60"><link rel="stylesheet" href="pages.css?v=60"></head>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&display=swap"><link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=80"><link rel="stylesheet" href="pages.css?v=80"></head>
 <body>
 {HEADER}
 """
@@ -89,6 +89,8 @@ def category_page(c):
     t, tl = c["title"], c["title"].lower()
     url = f"{BASE}/{c['slug']}-name-generator"
     title = f"{t} Name Generator — Brandable {t} Names | NameLama"
+    if len(title) > 65:
+        title = f"{t} Name Generator | NameLama"
     desc = (f"Generate brandable {tl} names with AI, ranked by fit with live .com "
             f"availability and a logo preview on every name. Free, no account needed.")
     faq = faqs(c)
