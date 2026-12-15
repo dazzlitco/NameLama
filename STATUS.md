@@ -1,3 +1,7 @@
+## Latest: R-084 generation round 8 streaming + dedupe (2026-12-15) — see RECORD_REGISTER R-084
+- Streaming reveal (first paint after 1 fetch + 1.6s RDAP resolve cap; top-up improves unrevealed queue in background with indicator), exact dedupe in merge/select/render (counts unique, adjacent near-dupe suppression, regression PASS), final avail sort (no stranded available), low-supply pool 108 + coffee distinctiveness + RDAP resolve 60. Assets ?v=69, commit e019790, live verified.
+- MEASURED simulated streaming tranche: aggregate 47.1% avail, top10 avg 7.8, duplicates 0, first-pool latency avg ~6.8s (was 20-30s blocking). Tech 29.2%, coffee 33.3%. Cost ~4-6c/session typical. Chrome re-benchmark next.
+
 ## Latest: R-083 generation round 7 stabilize (2026-12-15) — see RECORD_REGISTER R-083
 - Hard availability tiers (critique within tiers only, taken never above avail strong-fit), tranche guarantee >=50% avail + top10 >=8 avail when pool supplies, saturated dictionary-filler ban + Sonnet routing for saturated briefs, RDAP pool-unknown resolution before AI top-up, Ovenly+chain trademark tokens, attribute quota >=3/attribute. Assets ?v=68.
 - MEASURED simulated tranche: aggregate 47.8% top10 8.8 first run; iteration coffee 58.3%, tech 29.2% (target 33% not met), latest per-brief aggregate 51.9% top10 9.4. Cost ~3.3 fetches/session, ~6-7c/first tranche, latency 20-30s with top-up. Chrome re-benchmark next.
