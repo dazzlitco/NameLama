@@ -808,12 +808,12 @@ export async function onRequestPost({ request, env }) {
     // far sooner than one giant call, and we never wait for the slowest
     // straggler once a usable pool has landed. Pool capped so model calls
     // + RDAP checks stay inside the subrequest budget.
-    const calls = count <= 12 ? 2 : 3;
+    const calls = count <= 12 ? 2 : 4; // R-085 wider fan-out: pool was 44-58 after dedupe, avail supply ceiling
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
-    const poolTarget = count <= 12 ? 44 : (lowSupply ? 108 : 84); // R-084 larger initial pool where availability supply is thin
+    const poolTarget = count <= 12 ? 44 : (lowSupply ? 120 : 96); // R-085
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 45 + 500; // R-080: reasoning models need headroom or content returns empty
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -848,7 +848,7 @@ export async function onRequestPost({ request, env }) {
       b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
       b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
       SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. Distinctive length and unusual morpheme blends are how availability happens in this namespace. BANNED FILLER: plain dictionary words, proper first names and plain two-common-word compounds (Concierge, Madeline, Easeful, Respite, CalmSupport pattern) — registered, unownable, instant failures. Every name must be a coined invention a trademark search could clear.` : "",
-      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE NAMESPACE IS SATURATED: Brew-/Bean-/Caf-/Roast- + common ending builds are registered. At least 70% must use distinctive compressions or unexpected second elements (8-12 letters), sideways warmth/pastry/ritual cues, uncommon letter combinations — obvious coffee compounds will be taken.` : "",
+      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE NAMESPACE IS SATURATED: Brew-/Bean-/Caf-/Roast- + common ending builds are registered. At least 70% must use distinctive compressions or unexpected second elements (8-12 letters), sideways warmth/pastry/ritual cues, uncommon letter combinations — obvious coffee compounds will be taken. BANNED Italianate suffix soup (-ina, -etta, -etto, -olo, -ola, -aro, -ello endings: Torrefina/Doppiolo/Cremolo pattern) unless the brief is Italian — use sideways English warmth/ritual/pastry fusions with uncommon second elements instead.` : "",
       `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
       b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
       `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
@@ -885,7 +885,8 @@ export async function onRequestPost({ request, env }) {
         const okCount = states.filter(s => s.ok).length;
         const attemptElapsed = Date.now() - attemptStart;
         if (done.length === calls) break;
-        if (okCount >= 2 && attemptElapsed >= 2500) break;  // enough pool; don't wait for a straggler
+        if (okCount >= 3 && attemptElapsed >= 3000) break; // R-085 keep 3rd/4th call supply
+        if (okCount >= 2 && attemptElapsed >= 5500) break;
         if (okCount >= 1 && attemptElapsed >= 6000) break;  // one good batch beats a long wait
         if (okCount === 0 && a < attempts.length - 1 && attemptElapsed >= 9000) break; // dead model -> fallback
         if (okCount === 0 && Date.now() - t0 >= 16000) break; // fail fast, never wedge
@@ -938,7 +939,9 @@ export async function onRequestPost({ request, env }) {
       // brief are penalised + demoted, never checked first.
       c._bleed = foreignBleed(c._clean, words);
       if (c._bleed) c._qualityPenalty += 30;
-      c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && saturatedFiller(c._clean); // R-083
+      c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && (saturatedFiller(c._clean)
+        || /^(help|answer|support|assist|reply|ticket|calm|sidekick|ally|resolv|respond|chat|desk|care)(mate|bot|well|able|er|ly|desk|pal|ally|meet|kicker|us|ix|ify)?$/.test(c._clean)
+        || /(mate|bot|well|able|meet|kicker)$/.test(c._clean) && c._clean.length <= 11); // R-085 English-compound SaaS filler (Sidekicker/Helpmeet/Unburden)
       c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
       c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
       c._root = rootKey(c._clean, words);
@@ -986,7 +989,7 @@ export async function onRequestPost({ request, env }) {
     diag.critique = { attempted: false, ok: false };
     try {
       const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,24); // R-082 top24: 36 timed out on DeepSeek
-      if (critPool.length >= 8 && Date.now() - t0 < 6500) { // R-084 critique must not delay first paint
+      if (critPool.length >= 8 && Date.now() - t0 < 5500) { // R-084 critique must not delay first paint
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
@@ -995,7 +998,7 @@ export async function onRequestPost({ request, env }) {
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(4000).then(()=>{ throw new Error("critique timeout"); }), // R-084
+          sleep(3000).then(()=>{ throw new Error("critique timeout"); }), // R-085
         ]);
         let applied = 0;
         for (const s of scores) {
@@ -1102,7 +1105,13 @@ export async function onRequestPost({ request, env }) {
     // Espressi pattern) — keep the higher-ranked of each pair (R-076).
     const deduped = [];
     for (const c of candidates) {
-      if (deduped.some(d => nearDupe(d._clean, c._clean))) continue;
+      const di = deduped.findIndex(d => nearDupe(d._clean, c._clean));
+      if (di >= 0) {
+        // R-085: an available near-dupe replaces a taken/unknown one —
+        // dedupe must never discard the registrable variant.
+        if (c._status === "avail" && deduped[di]._status !== "avail") deduped[di] = c;
+        continue;
+      }
       deduped.push(c);
     }
     candidates = deduped;
@@ -1117,8 +1126,8 @@ export async function onRequestPost({ request, env }) {
       critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 84); stats.batchIndex = batchIndex; // back-compat for older frontends
-    const out = candidates.slice(0, 84) // R-076/R-084: return full checked pool; frontend reveals in tranches
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 96); stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 96) // R-085 full pool; frontend resolves all before reveal
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {

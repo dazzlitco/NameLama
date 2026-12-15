@@ -796,11 +796,11 @@ async function backgroundImprove(token,availTarget){
       const preview=selectTranche(BATCH);
       if(preview.length>=BATCH&&preview.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       if(fetchCount>=MAX_FETCHES)break;
-      await resolvePoolUnknowns(token,84,2500);
+      await resolvePoolUnknowns(token,120,2500);
       const pv=selectTranche(BATCH);
       if(pv.length>=BATCH&&pv.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       const added=await fetchAndMerge(token);
-      await resolvePoolUnknowns(token,84,2500);
+      await resolvePoolUnknowns(token,120,2500);
       if(!added)break;
     }
   }catch(e){/* queue keeps whatever landed */}
@@ -831,16 +831,16 @@ async function nextBatch(token){
     const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
     if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
       setLoadStatus('Checking .com availability across the full pool…');
-      await resolvePoolUnknowns(token,84,3000);
+      await resolvePoolUnknowns(token,120,3000);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
-    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<8000){
+    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<9000){
       setLoadStatus('Finding more available .com names…');
       await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       const left=Math.max(800,15000-(Date.now()-revealStart));
-      await resolvePoolUnknowns(token,84,Math.min(3000,left));
+      await resolvePoolUnknowns(token,120,Math.min(3000,left));
       preview=selectTranche(BATCH);
     }
     setLoadStatus('Ranking best available fits first…');
