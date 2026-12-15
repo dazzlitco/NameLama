@@ -206,13 +206,13 @@ async function callModel(provider, model, system, prompt, temperature, maxTokens
     // Sanitized provider error detail for diagnostics (R-080): status +
     // provider error message only, truncated, never keys/headers.
     let detail = "";
-    try { const e = await res.json(); detail = String(e?.error?.message || e?.message || "").slice(0, 220); } catch {}
+    try { const e = await res.json(); detail = String(e?.error?.message || e?.message || "").replace(/https?:\/\/\S+/g, "[url]").replace(/[0-9a-f]{32,}/gi, "[id]").slice(0, 220); } catch {} // R-081: diag strips URLs/ids from provider errors
     const err = new Error("provider " + res.status + (detail ? ": " + detail : ""));
     err.status = res.status; throw err;
   }
   const data = await res.json();
   if (data && data.error) { // OpenRouter can return 200 with an error object
-    const err = new Error("provider error: " + String(data.error.message || data.error.code || "").slice(0, 220));
+    const err = new Error("provider error: " + String(data.error.message || data.error.code || "").replace(/https?:\/\/\S+/g, "[url]").replace(/[0-9a-f]{32,}/gi, "[id]").slice(0, 220));
     err.status = data.error.code || 200; throw err;
   }
   const raw = provider.format === "anthropic"

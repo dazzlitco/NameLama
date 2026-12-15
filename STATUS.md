@@ -1,3 +1,7 @@
+## Latest: R-081 generation round 5 quality (2026-12-15) — see RECORD_REGISTER R-081
+- Avail-in-fit-band ranking (server+frontend), Evocative dictionary-trap ban + gender-neutral guard, later-batch distinctive-coinage steering + later-tranche availability top-up, trademark substring screen (kindle/callaway+), -oro/-aire/-voir/-lume soup + spelling gates, attribute checklist + coverage credit, footer copy + per-batch model tag. Assets ?v=66. AI_POOL deleted by user; code pool sonnet@3/deepseek@1 governs (diag confirmed).
+- MEASURE PARTIAL: OpenRouter key limit EXHAUSTED mid-run ($5.03/$5.00, no reset) — prod AI falls back to local until owner raises key limit/tops up. Completed: coffee 40.3% first24 avail, dental 26.4%, clothing 44.4% with top10 avail 9.7/10 (target met); bakery/tech unmeasured. Re-measure + Chrome relevance after key fix.
+
 ## Latest: R-080 Sonnet root cause fixed (2026-12-15) — see RECORD_REGISTER R-080
 - Sonnet never served because reasoning consumed max_tokens=584 -> empty content -> silent DeepSeek fallback (diagnostics-proven: env pool correct, Sonnet picked, all calls empty-JSON ~7s). Fixed: reasoning effort low+excluded, max_tokens ~1760, robust parsing, whole-pool attempts, AI retry before local. Sonnet now serves 3.7-4.1s pools 38-52. Fit band stricter, tranche top-up to 24, Vestaire trademark, assets ?v=65. Code pool sonnet@3/deepseek@1 (Gemini dropped, weak pools) — BUT prod AI_POOL env (3-model value user set) still governs; delete AI_POOL in Cloudflare for code pool (~75% Sonnet). Chrome re-benchmark pending.
 
