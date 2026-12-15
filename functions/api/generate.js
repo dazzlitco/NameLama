@@ -194,7 +194,7 @@ async function callCritique(provider, model, brief, attrLines, names) {
     "Brief: " + brief,
     attrLines.length ? "Attributes that MUST be reflected (including second-clause ones): " + attrLines.join(" | ") : "",
     "Score each candidate 1-5: relevance to THIS brief (all attributes), attractiveness a founder would choose, pronounceability/spellability.",
-    "Flag: 1=soup letter-soup/invented ending, 2=off-brief/attribute drift (e.g. celebration words when brief is not celebration), 3=existing famous brand soundalike, 0=clean.",
+    "Flag: 1=soup letter-soup/invented ending, 2=off-brief/attribute drift, 3=existing famous brand soundalike (incl. one-letter/phonetic soundalikes like Tendesk~Zendesk), 4=negative connotation (carrion, pain, tumor/-oma, decay, death, religious-identity terms like gentile, anti-premium words blank/plain/mute in a premium brief), 0=clean.",
     "A name that could suit an unrelated business gets r<=2. Long clunky compounds get a<=2. Existing-brand soundalikes get f='tm'.",
     "Candidates: " + names.map((n,i)=>i+":"+n).join(", "),
     "Reply ONLY compact tuples [index,relevance,attractiveness,pronounceability,flag] for every index: [[0,4,4,5,0],[1,2,3,4,1]]", 
@@ -203,14 +203,14 @@ async function callCritique(provider, model, brief, attrLines, names) {
   let raw = "";
   if (provider.format === "anthropic") {
     const res = await fetch(provider.url, { method:"POST", signal, headers:{ "Content-Type":"application/json", "x-api-key":provider.key, "anthropic-version":"2023-06-01" },
-      body: JSON.stringify({ model, max_tokens:650, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
+      body: JSON.stringify({ model, max_tokens:450, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
     if (!res.ok) throw new Error("critique " + res.status);
     const data = await res.json();
     raw = (data.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("");
   } else {
     const headers = { "Content-Type":"application/json", Authorization:`Bearer ${provider.key}` };
     if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
-    const payload = { model, temperature:0.2, max_tokens:650, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
+    const payload = { model, temperature:0.2, max_tokens:450, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
     if (provider.name === "openrouter") payload.reasoning = { effort:"low", exclude:true };
     const res = await fetch(provider.url, { method:"POST", signal, headers, body: JSON.stringify(payload) });
     if (!res.ok) throw new Error("critique " + res.status);
@@ -223,7 +223,7 @@ async function callCritique(provider, model, brief, attrLines, names) {
   if (a < 0 || b <= a) throw new Error("critique no json");
   try { const arr = JSON.parse(text.slice(a, b+1)); if (Array.isArray(arr) && arr.length) return arr; } catch {}
   // Salvage compact tuples even with trailing prose (Sonnet appended text).
-  const tuples = [...text.matchAll(/\[\s*(\d+)\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([0-3])\s*\]/g)]
+  const tuples = [...text.matchAll(/\[\s*(\d+)\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([1-5])\s*,\s*([0-4])\s*\]/g)]
     .map(m => [+m[1], +m[2], +m[3], +m[4], +m[5]]);
   if (tuples.length >= 8) return tuples;
   throw new Error("critique empty");
@@ -305,14 +305,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function checkCom(label) {
   const work = (async () => {
     try {
-      const r = await fetch(`https://rdap.verisign.com/com/v1/domain/${label}.com`, { signal: AbortSignal.timeout(3500), headers: { Accept: "application/rdap+json" } });
+      const r = await fetch(`https://rdap.verisign.com/com/v1/domain/${label}.com`, { signal: AbortSignal.timeout(2500), headers: { Accept: "application/rdap+json" } });
       if (r.status === 404) return "avail";
       if (r.ok) return "taken";
     } catch { /* unknown */ }
     return "unknown";
   })();
   // Soft deadline: a slow registry answer must not block first cards.
-  return Promise.race([work, sleep(2600).then(() => "unknown")]);
+  return Promise.race([work, sleep(1600).then(() => "unknown")]); // R-086 reveal latency
 }
 const GENERIC_SUFFIX = /(hub|ly|nest|pro|labs?|flow|wave|sync|base|spot|loop|forge|stack|wise|path|grid|lane|port|deck|hq|go|up|ify|ster)$/;
 const STOPWORDS = new Set(["the","and","for","with","that","this","from","your","you","our","are","business","company","service","services","app","online","best","new","top","get","make","made","help","helps","using","use","used","all","any","per","via"]);
@@ -350,8 +350,8 @@ function briefIsNature(words){ return words.some(w=>/nature|garden|outdoor|fores
 // from keywords+description into a structured prompt section, and derive
 // cue roots so fit scoring credits names carrying those cues.
 const ATTRIBUTE_CUES = [
-  [/premium|luxury|luxe|upscale|high[- ]end/, "tone: premium — refined, restrained, confident; no cute, no folksy, no nature clichés", ["atelier","maison","noir","velour","sartor","tailor","couture","regal","sovereign","monogram","slate","graphite","obsidian","carbon","archive","ledger","pressed","mono","silent","still"]],
-  [/minimalist|minimal|simple|clean|timeless|essential/, "tone: minimalist/timeless — short, clean, architectural names; one strong idea, no decoration", ["mono","line","form","plain","pure","essence","staple","core","still","quiet"]],
+  [/premium|luxury|luxe|upscale|high[- ]end/, "tone: premium — refined, restrained, confident; no cute, no folksy, no nature clichés", ["atelier","maison","noir","velour","sartor","tailor","couture","regal","sovereign","monogram","slate","graphite","obsidian","carbon","archive","ledger","pressed","mono","noir"]],
+  [/minimalist|minimal|simple|clean|timeless|essential/, "tone: minimalist/timeless — short, clean, architectural names; one strong idea, no decoration", ["mono","line","form","pure","essence","staple","core","quiet","pared"]],
   [/young professional|professional|executive|urban|city/, "audience: young professionals — polished, city-ready, boardroom-safe", ["metro","urban","civic","atelier","tailor","sartor","dress","office","ledger","boardroom","axis","eleven","archive","carbon","graphite"]],
   [/gentle|painless|calm|soothing|anxiety|fear/, "values: gentle and painless — soft sounds, reassurance, no clinical harshness", ["gentle","soft","calm","ease","soothe","tender","mild","serene","comfort"]],
   [/bright|smile|whiten|healthy|fresh breath/, "outcome: bright healthy smiles — light, clarity, confidence", ["bright","lumen","gleam","pearl","shine","radiant","clear","smile","grin"]],
@@ -469,6 +469,12 @@ function fitScore(c, words, styleKey, attrs) {
   // R-082 celebration drift: fete/hurrah/jubil/merry morphemes only
   // when the brief actually contains celebration.
   if (/(fete|hurrah|jubil|merry|fiesta|gala|confetti|toast)/.test(s) && !(attrs && attrs.celebrationBrief)) score -= 18;
+  // R-086 anti-premium words in a premium brief (Blank/Plain/Mute class)
+  if (attrs && attrs.lines.join(" ").includes("premium") && /(blank|plain|mute|dull|cheap|basic|generic|ordinary|drab|frumpy|thrift|budget|discount)/.test(s)) score -= 25;
+  // R-086 clothing availability was inflated by long compounds — length
+  // beyond a sign-able compound is a quality cost in every style.
+  if (s.length > 13) score -= (s.length - 13) * 2;
+  if (s.length > 15) score -= (s.length - 15) * 3;
   const tmpl = templateHits(s);
   if (tmpl.length && !(attrs && attrs.natureBrief)) score -= styleKey === "brandable" ? 12 : 7;
   if (tmpl.length >= 2) score -= 6;
@@ -580,6 +586,33 @@ const CHARACTER_TOKENS = [
   "greninja", "umbreon", "espeon", "vaporeon", "lapras", "onix",
 ];
 const GLE_NATURAL = new Set(["giggle", "wiggle", "snuggle", "juggle", "struggle", "single", "jungle", "angle", "eagle", "beagle"]);
+// R-086 semantic negative screen: names carrying death/decay/pain/
+// disease/identity connotations are hard-demoted however available or
+// on-root (StillCarrion #9 premium clothing, Painrise, Brightoma).
+const NEGATIVE_RE = /(carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|kill|gore|wound|ache|hurt|sore|pain)/;
+function negativeSemantic(clean, words) {
+  const ctx = words.join(" ");
+  if (/oma$/.test(clean) && !/(aroma|diploma)$/.test(clean)) return "-oma disease suffix"; // Brightoma/melanoma class
+  const m = clean.match(NEGATIVE_RE);
+  if (!m) return null;
+  if (m[1] === "pain" && /\bpain\b/.test(ctx) && !/painless|dental|clinic/.test(ctx)) return null; // genuine pain-relief brief
+  if ((m[1] === "sore" || m[1] === "ache") && /muscle|recovery|physio/.test(ctx)) return null;
+  return m[1];
+}
+// R-086 soundalike trademark: one-letter / first-letter-swap variants of
+// famous brands (Tendesk~Zendesk) evade substring screens.
+const SOUNDALIKE_TOKENS = ["zendesk","hubspot","salesforce","intercom","freshdesk","helpscout","shopify","stripe","paypal","airbnb","netflix","spotify","dropbox","slack","notion","figma","canva","linear","vercel","supabase","datadog","snowflake","mongodb","atlassian","airtable","webflow","calendly","typeform","revolut","monzo","starling","gucci","prada","chanel","rolex","cartier","versace","armani","burberry","lululemon","patagonia","colgate","gillette","kleenex","nintendo","minecraft","fortnite","roblox","duolingo","doordash","grubhub","zillow","redfin","walmart","costco","uniqlo","lacoste","reebok","converse","kindle","callaway","vestiaire","tassimo","dentium","ovenly","cinnabon","chipotle","dominos","crumbl","momofuku","dunkin","clarityn","tenable","aether","ansible","hearsay","luminar","threadtheory","gorgias","kustomer","superhuman","netlify","firebase","sentry","asana","clickup","framer","adyen","plaid","brex","mercury","headspace"];
+function soundalikeRisk(clean) {
+  for (const t of SOUNDALIKE_TOKENS) {
+    if (clean === t) continue; // exact handled by substring screen
+    if (t.length >= 6 && clean.length >= 6 && Math.abs(clean.length - t.length) <= 1) {
+      if (clean.slice(1) === t.slice(1)) return "soundalike:" + t;
+      if (editDist(clean, t) <= 1) return "soundalike:" + t;
+    }
+    if (t.length >= 9 && clean.length >= 8 && editDist(clean, t) <= 2) return "soundalike:" + t;
+  }
+  return null;
+}
 function brandRisk(clean, words) {
   const ctx = words.join(" ");
   for (const token of CHARACTER_TOKENS) if (clean.includes(token)) return token;
@@ -587,6 +620,7 @@ function brandRisk(clean, words) {
     if (!clean.includes(token)) continue;
     if (!contexts || contexts.some(c => ctx.includes(c))) return token;
   }
+  const sl = soundalikeRisk(clean); if (sl) return sl; // R-086 Tendesk~Zendesk
   // Google-phonetic trap: coined -gle endings (Tomegle, Bookgle) borrow
   // Google's sound. Real English -gle words are exempt.
   if (/gle$/.test(clean) && clean.length >= 6 && !GLE_NATURAL.has(clean)) return "google-like -gle ending";
@@ -653,7 +687,7 @@ function rankTier(c) {
   // name. Round 6 regression: taken = 40% of top-10 slots, coffee top-4
   // all taken, because taken fit>=17 shared tier 1 with available names
   // and critique score overrode the availability bonus.
-  if (c._critFlag || c._risk) return 4; // critique-flagged / trademark: hard demote
+  if (c._critFlag || c._risk || c._negative) return 4; // critique/trademark/semantic-negative: hard demote (R-086)
   if (c._soup || c._trunc || c._dictTrap || c._satFiller || c._bleed) return 4;
   if (c._fit < 5) return 4; // weak-fit never leads, available or not
   if (c._status === "avail" && c._fit >= 8) return 0;   // available strong-fit
@@ -808,12 +842,12 @@ export async function onRequestPost({ request, env }) {
     // far sooner than one giant call, and we never wait for the slowest
     // straggler once a usable pool has landed. Pool capped so model calls
     // + RDAP checks stay inside the subrequest budget.
-    const calls = count <= 12 ? 2 : 4; // R-085 wider fan-out: pool was 44-58 after dedupe, avail supply ceiling
+    const calls = count <= 12 ? 2 : 3; // R-086 3 calls: 4th call bought supply with 15-30s reveal; frontend top-up covers shortfall
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
-    const poolTarget = count <= 12 ? 44 : (lowSupply ? 120 : 96); // R-085
+    const poolTarget = count <= 12 ? 44 : (lowSupply ? 90 : 72); // R-086 smaller pool, faster calls
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 45 + 500; // R-080: reasoning models need headroom or content returns empty
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -836,7 +870,8 @@ export async function onRequestPost({ request, env }) {
       `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
-      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Tassimo, Dentium, Ansibly, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      `SEMANTIC SAFETY (strict): never use morphemes with negative connotations — carrion, carcass, corpse, decay, rotten, pain, ache, hurt, sore, tumor or -oma endings (Brightoma pattern), disease, plague, death, gore, wound, or religious-identity terms (gentile pattern). A name that sounds like illness, death or suffering is a failure however clever. Premium briefs: never blank, plain, mute, dull, cheap, basic or generic — anti-premium words contradict the brief.`,
+      `TRADEMARK SAFETY: never use one-letter or phonetic soundalikes of famous brands (Tendesk for Zendesk pattern). Never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Tassimo, Dentium, Ansibly, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
       `SPELLING AND SOUND: every name must read cleanly aloud with no spelling stumble — no double-vowel-plus-e endings (Softoothe pattern), no dropped letters (Fulcloth pattern), no awkward respellings a customer would misread (Ansawell pattern). Banned fashionable endings: -oro, -aire, -voir, -lume.`,
       batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
       /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
@@ -885,9 +920,9 @@ export async function onRequestPost({ request, env }) {
         const okCount = states.filter(s => s.ok).length;
         const attemptElapsed = Date.now() - attemptStart;
         if (done.length === calls) break;
-        if (okCount >= 3 && attemptElapsed >= 3000) break; // R-085 keep 3rd/4th call supply
-        if (okCount >= 2 && attemptElapsed >= 5500) break;
-        if (okCount >= 1 && attemptElapsed >= 6000) break;  // one good batch beats a long wait
+        if (okCount >= 3) break; // R-086 all landed: go
+        if (okCount >= 2 && attemptElapsed >= 2200) break; // R-086 two batches = usable pool; do not wait for straggler
+        if (okCount >= 1 && attemptElapsed >= 4500) break;  // one good batch beats a long wait
         if (okCount === 0 && a < attempts.length - 1 && attemptElapsed >= 9000) break; // dead model -> fallback
         if (okCount === 0 && Date.now() - t0 >= 16000) break; // fail fast, never wedge
         await Promise.race([Promise.allSettled(pending), sleep(200)]);
@@ -928,9 +963,10 @@ export async function onRequestPost({ request, env }) {
       c._fit = fitScore(c, words, b.style, attrs);
       c._tmpl = attrs.natureBrief ? [] : templateHits(c._clean);
       c._risk = brandRisk(c._clean, words);
+      c._negative = negativeSemantic(c._clean, words); // R-086
       c._soup = soupPenalty(c._clean, words);
       c._trunc = truncatedPenalty(c._clean);
-      c._qualityPenalty = c._soup + c._trunc + (c._risk ? 60 : 0)
+      c._qualityPenalty = c._soup + c._trunc + (c._risk ? 60 : 0) + (c._negative ? 80 : 0)
         + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero|ent|ence|ari|ory|lith|lyt|vire|exe)$/.test(c._clean) ? 18 : 0) // latin-SaaS trap, usually taken (R-076/R-077)
         + (SATURATED_RE.test(words.join(" ")) && /^(task|work|flow|plan|sync|clear|smart|stream|opti|celer|effi)/.test(c._clean) ? 14 : 0); // overused tech roots (R-077)
       c._dictTrap = dictionaryTrap(c._clean, b.style);
@@ -961,6 +997,7 @@ export async function onRequestPost({ request, env }) {
         + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -8 : 0)
         + (COMMON_WORDS.has(c._clean) ? -10 : 0)
         + (c._dictTrap ? -16 : 0) // R-081 don't spend RDAP checks on dictionary filler
+        + (c._negative ? -40 : 0) // R-086 no RDAP spend on semantic negatives
         + (c._satFiller ? -25 : 0) // R-083 saturated dictionary filler: no RDAP spend
         + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
@@ -988,8 +1025,8 @@ export async function onRequestPost({ request, env }) {
     // Latency guard 7s race; any failure keeps heuristic ranking.
     diag.critique = { attempted: false, ok: false };
     try {
-      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,24); // R-082 top24: 36 timed out on DeepSeek
-      if (critPool.length >= 8 && Date.now() - t0 < 5500) { // R-084 critique must not delay first paint
+      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,18); // R-086 top18: critique off critical path
+      if (critPool.length >= 8 && Date.now() - t0 < 3500) { // R-086 skip critique when generation already slow
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
@@ -998,7 +1035,7 @@ export async function onRequestPost({ request, env }) {
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(3000).then(()=>{ throw new Error("critique timeout"); }), // R-085
+          sleep(1800).then(()=>{ throw new Error("critique timeout"); }), // R-086
         ]);
         let applied = 0;
         for (const s of scores) {
@@ -1009,7 +1046,7 @@ export async function onRequestPost({ request, env }) {
           const flagRaw = Array.isArray(s) ? s[4] : s.f;
           c._crit = Math.round(((r*0.5 + a2*0.3 + pp*0.2)) * 10) / 10;
           c._critAdj = Math.max(-18, Math.min(10, Math.round((c._crit - 3) * 7 * 10) / 10)); // R-083 capped: orders WITHIN availability tier only
-          if (flagRaw && (/soup|off|tm/.test(String(flagRaw)) || [1,2,3].includes(+flagRaw))) { c._critFlag = String(flagRaw); c._critAdj -= 25; if (+flagRaw === 3 || /tm/.test(String(flagRaw))) c._risk = c._risk || "critique-tm"; } // R-083 tm flag = hard demote
+          if (flagRaw && (/soup|off|tm|neg/.test(String(flagRaw)) || [1,2,3,4].includes(+flagRaw))) { c._critFlag = String(flagRaw); c._critAdj -= 25; if (+flagRaw === 3 || /tm/.test(String(flagRaw))) c._risk = c._risk || "critique-tm"; if (+flagRaw === 4 || /neg/.test(String(flagRaw))) c._negative = c._negative || "critique-negative"; } // R-086 flag4 negative = hard demote
           if (r <= 2) c._critAdj -= 10; // off-brief however available
           applied++;
         }
@@ -1032,7 +1069,7 @@ export async function onRequestPost({ request, env }) {
     // quota: every brief attribute >=3 names in the first tranche
     // where the pool allows (second-clause coverage, round 6: 2/5).
     const quota = Math.min(Math.ceil(count * 0.5), 12);
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._satFiller && !c._bleed && !c._critFlag && c._fit >= 6;
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._negative && !c._soup && !c._trunc && !c._dictTrap && !c._satFiller && !c._bleed && !c._critFlag && c._fit >= 6;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     const availCount = list => list.filter(c => c._status === "avail").length;
@@ -1100,6 +1137,7 @@ export async function onRequestPost({ request, env }) {
         else { rest.push(display[i]); display[i] = cand; rest.splice(rest.indexOf(cand), 1); }
       }
     }
+    display.sort((a, z) => tieredScore(z) - tieredScore(a)); // R-086 monotonic tail: no taken above avail after swaps
     candidates = [...display, ...greedyOrder(rest, c => tieredScore(c))];
     // Drop near-duplicates from the returned pool entirely (Espressia/
     // Espressi pattern) — keep the higher-ranked of each pair (R-076).
@@ -1128,7 +1166,7 @@ export async function onRequestPost({ request, env }) {
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 96); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 96) // R-085 full pool; frontend resolves all before reveal
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed || c._negative ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.

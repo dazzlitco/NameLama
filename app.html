@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=70"></script>
-<script src="cards.js?v=70"></script>
+<script src="generator.js?v=71"></script>
+<script src="cards.js?v=71"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -600,6 +600,10 @@ function tierOf(n){
   // 40% of top-10 slots when taken shared tier 1 with available.
   const clean=cleanOf(n.name);
   if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 4;
+  // R-086 semantic negative + anti-premium mirror (StillCarrion/Painrise/Brightoma)
+  if(/(carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|gore|wound|ache|hurt|pain)/.test(clean)||(/oma$/.test(clean)&&!/(aroma|diploma)$/.test(clean)))return 4;
+  try{const brief=(keywords().join(' ')+' '+$('desc').value).toLowerCase();
+    if(/premium|luxury|luxe|upscale/.test(brief)&&/(blank|plain|mute|dull|cheap|basic|generic|ordinary|drab|frumpy|thrift|budget|discount)/.test(clean))return 4;}catch(e){}
   const f=typeof n.fit==='number'?n.fit:8;
   if(f<5)return 4;
   if(n.domainStatus==='avail'&&f>=8)return 0;
@@ -719,7 +723,9 @@ function selectTranche(limit){
       final[bi]=final[i]; final[i]=cand;
     }
   }
-  return suppressAdjacentNearDupes(final);
+  final=suppressAdjacentNearDupes(final);
+  final.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)); // R-086 stable monotonic tail: swaps must not leave taken above avail
+  return final;
 }
 async function revealTranche(token,limit){
   const fresh=selectTranche(limit||BATCH);
@@ -756,10 +762,21 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
       for(const n of chunk){const st=byName[cleanOf(n.name)];if(st==='avail'||st==='taken')n.domainStatus=st;}
     }catch(e){/* unknowns stay unknown; top-up loop proceeds */}
   }));
-  // R-084: background RDAP resolve is time-boxed so it can run BEFORE
-  // the reveal decision without blocking first paint.
-  if(timeoutMs)await Promise.race([work,new Promise(r=>setTimeout(r,timeoutMs))]);
-  else await work;
+  // R-086 progressive reveal: stop waiting as soon as >=12 clean
+  // available names are resolved (work continues in background and
+  // keeps updating statuses for later tranches).
+  if(timeoutMs){
+    const deadline=Date.now()+timeoutMs;
+    while(Date.now()<deadline){
+      const cleanAvail=poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length;
+      if(cleanAvail>=12)break;
+      await Promise.race([work,new Promise(r=>setTimeout(r,200))]);
+      if(poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length>=12)break;
+      // if all chunks settled, work resolves and loop exits via race below
+      const settled=await Promise.race([work.then(()=>true),new Promise(r=>setTimeout(()=>r(false),50))]);
+      if(settled)break;
+    }
+  } else await work;
   poolQueue.sort((a,b)=>tierOf(a)-tierOf(b)||statusRank(b)-statusRank(a)||orderScore(b)-orderScore(a));
 }
 /* R-084 streaming reveal: first paint NEVER waits on availability
@@ -796,11 +813,11 @@ async function backgroundImprove(token,availTarget){
       const preview=selectTranche(BATCH);
       if(preview.length>=BATCH&&preview.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       if(fetchCount>=MAX_FETCHES)break;
-      await resolvePoolUnknowns(token,120,2500);
+      await resolvePoolUnknowns(token,120,1800);
       const pv=selectTranche(BATCH);
       if(pv.length>=BATCH&&pv.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       const added=await fetchAndMerge(token);
-      await resolvePoolUnknowns(token,120,2500);
+      await resolvePoolUnknowns(token,120,1800);
       if(!added)break;
     }
   }catch(e){/* queue keeps whatever landed */}
@@ -831,16 +848,16 @@ async function nextBatch(token){
     const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
     if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
       setLoadStatus('Checking .com availability across the full pool…');
-      await resolvePoolUnknowns(token,120,3000);
+      await resolvePoolUnknowns(token,120,1800); // R-086
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
-    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<9000){
+    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<6000){ // R-086 reveal <=8s median: extra fetch only when fast so far
       setLoadStatus('Finding more available .com names…');
       await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
-      const left=Math.max(800,15000-(Date.now()-revealStart));
-      await resolvePoolUnknowns(token,120,Math.min(3000,left));
+      const left=Math.max(600,10000-(Date.now()-revealStart));
+      await resolvePoolUnknowns(token,120,Math.min(1800,left));
       preview=selectTranche(BATCH);
     }
     setLoadStatus('Ranking best available fits first…');

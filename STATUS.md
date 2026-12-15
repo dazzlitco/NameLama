@@ -1,3 +1,7 @@
+## Latest: R-086 generation round 10 speed+semantic (2026-12-15) — SHIPPED, see RECORD_REGISTER R-086
+- Progressive reveal (3 calls, pool 90/72, soft deadline 2@2.2s, RDAP 1.6s, critique top18/skip>3.5s/1.8s race; frontend resolve early-exit >=12 clean avail, 1.8s box, extra fetch <6s/10s guard), semantic negative tier4 (carrion/pain/-oma/gentile class + critique flag4), soundalike trademark (Tendesk~Zendesk), premium anti-words + length penalty, monotonic tail sort. Assets ?v=71.
+- User approved push 2026-12-15. Unit/syntax PASS; live verification + measurement in progress at ship. Cost est ~1.6c/Sonnet fetch.
+
 ## Latest: R-085 generation round 9 availability-first tranche (2026-12-15) — see RECORD_REGISTER R-085
 - First tranche avail-first from FULL RDAP-resolved pool before reveal (~3s resolve box, skeleton+status; one extra fetch if pool avail <12, 15s guard); Sonnet-only picked pool (DeepSeek/mini fallback attempts only); 4-call fan-out, pool 120/96, return 96, avail-preserving dedupe; trademark tassimo/dentium/ansibly + cross-brief bleed guard. Assets ?v=70, live verified.
 - MEASURED simulated first tranche 3/brief all Sonnet: aggregate 60.0% avail (coffee 56.9, dental 61.1, clothing 83.3, bakery 65.3, tech 33.3), top10 avg 9.1. Cost ~2.1c/fetch, ~1.5 fetches/first tranche. Extra-fetch latency 12-16s dental/tech. Chrome re-benchmark next.
