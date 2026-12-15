@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=69"></script>
-<script src="cards.js?v=69"></script>
+<script src="generator.js?v=70"></script>
+<script src="cards.js?v=70"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -648,13 +648,14 @@ function selectTranche(limit){
   // names — swap them in over non-available picks (diversity caps and
   // critique score must not strand them). Attribute quota: every
   // brief attribute >=3 in the first tranche where pool allows.
-  const cleanAvail=n=>n.domainStatus==='avail'&&tierOf(n)<=1&&!n.soup&&!n.risk;
+  const cleanAvail=n=>n.domainStatus==='avail'&&tierOf(n)<=2&&!n.soup&&!n.risk&&(typeof n.fit!=='number'||n.fit>=5); // R-085 avail must not strand behind diversity caps
   const availIn=list=>list.filter(n=>n.domainStatus==='avail').length;
   const unpicked=()=>ordered.filter(n=>!picked.includes(n));
   const swapInAvail=target=>{
     let guard=0;
     while(availIn(picked)<target&&guard++<40){
-      const cand=unpicked().filter(n=>cleanAvail(n)&&!picked.some(m=>m.domainStatus==='avail'&&nearDupeFE(cleanOf(m.name),cleanOf(n.name)))).sort((a,b)=>orderScore(b)-orderScore(a))[0];
+      let cand=unpicked().filter(n=>cleanAvail(n)&&!picked.some(m=>m.domainStatus==='avail'&&nearDupeFE(cleanOf(m.name),cleanOf(n.name)))).sort((a,b)=>orderScore(b)-orderScore(a))[0];
+      if(!cand)cand=unpicked().filter(cleanAvail).sort((a,b)=>orderScore(b)-orderScore(a))[0]; // R-085 relax near-dupe rather than strand avail
       if(!cand)break;
       let ri=-1;
       for(let i=picked.length-1;i>=0;i--){if(picked[i].domainStatus!=='avail'){ri=i;break;}}
@@ -737,8 +738,11 @@ async function revealTranche(token,limit){
    Half the returned pool is unchecked (RDAP subrequest cap); those
    unknowns hide available names the guarantee needs, especially tech. */
 async function resolvePoolUnknowns(token,cap,timeoutMs){
-  const cands=dedupeExactList(poolQueue.filter(n=>n&&n.name&&n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&!n.soup&&!n.risk&&(typeof n.fit!=='number'||n.fit>=6)))
-    .sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)).slice(0,cap||60);
+  // R-085: resolve the ENTIRE returned pool before first reveal —
+  // round 8 stranded 77% of availables beyond first-24 because only a
+  // fit-filtered subset was resolved inside a 1.6s cap.
+  const cands=dedupeExactList(poolQueue.filter(n=>n&&n.name&&n.domainStatus!=='avail'&&n.domainStatus!=='taken'))
+    .sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a)).slice(0,cap||84);
   if(!cands.length)return;
   const chunks=[];
   for(let i=0;i<cands.length;i+=20)chunks.push(cands.slice(i,i+20));
@@ -792,11 +796,11 @@ async function backgroundImprove(token,availTarget){
       const preview=selectTranche(BATCH);
       if(preview.length>=BATCH&&preview.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       if(fetchCount>=MAX_FETCHES)break;
-      await resolvePoolUnknowns(token,60,1800);
+      await resolvePoolUnknowns(token,84,2500);
       const pv=selectTranche(BATCH);
       if(pv.length>=BATCH&&pv.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       const added=await fetchAndMerge(token);
-      await resolvePoolUnknowns(token,60,1800);
+      await resolvePoolUnknowns(token,84,2500);
       if(!added)break;
     }
   }catch(e){/* queue keeps whatever landed */}
@@ -809,19 +813,37 @@ async function nextBatch(token){
   loadingOwner=token; fetching=true;
   const isFirst=batchesLoaded===0&&totalShown===0;
   const availTarget=isFirst?12:8;
+  const revealStart=Date.now();
+  const setLoadStatus=t=>{const el=$('first-load-text');if(el&&isFirst)el.textContent=t;const rs=$('rstatus');if(rs&&isFirst)rs.textContent=t;};
   try{
     let preview=selectTranche(BATCH);
     if(preview.length<BATCH){
-      // One fetch only before reveal (retry inside fetchAndMerge).
       if(fetchCount<MAX_FETCHES)await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
-      // Time-boxed RDAP resolve of queued unknowns BEFORE reveal
-      // decision — surfaces available supply already in the pool
-      // (tech/coffee) without another AI fetch or blocking paint.
-      preview=selectTranche(BATCH);
-      if(preview.filter(n=>n.domainStatus==='avail').length<availTarget)
-        await resolvePoolUnknowns(token,60,1600);
     }
+    // R-085 AVAILABILITY-FIRST FIRST TRANCHE: resolve the FULL pool
+    // (parallel batched RDAP, ~3s box) BEFORE reveal, then select
+    // avail-first from everything checked — never reveal the
+    // first-arriving subset. Skeleton + status show meanwhile;
+    // target reveal <=10s. If pool avail <12, ONE extra AI fetch
+    // merged + resolved before reveal (15s latency guard).
+    preview=selectTranche(BATCH);
+    const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
+    if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
+      setLoadStatus('Checking .com availability across the full pool…');
+      await resolvePoolUnknowns(token,84,3000);
+      if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
+      preview=selectTranche(BATCH);
+    }
+    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<8000){
+      setLoadStatus('Finding more available .com names…');
+      await fetchAndMerge(token);
+      if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
+      const left=Math.max(800,15000-(Date.now()-revealStart));
+      await resolvePoolUnknowns(token,84,Math.min(3000,left));
+      preview=selectTranche(BATCH);
+    }
+    setLoadStatus('Ranking best available fits first…');
     const revealed=await revealTranche(token);
     if(revealed>0){
       // Improve unrevealed queue in background; never blocks paint,

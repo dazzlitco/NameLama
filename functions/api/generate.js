@@ -116,11 +116,13 @@ function pickProvider(env) {
 // govern production, delete AI_POOL in Cloudflare (recommended) or set
 // it to: anthropic/claude-sonnet-5.5@3;deepseek/deepseek-chat@1;google/gemini-3.6-flash@1
 const STARTER_POOL = [
-  { provider: "openrouter", model: "anthropic/claude-sonnet-5.5", weight: 3 },
-  { provider: "openrouter", model: "deepseek/deepseek-chat", weight: 1 },
-  // R-080: gemini-3.6-flash dropped from code pool — measured pools of
-  // 9-21 names (finish=length, truncated content) vs Sonnet/DeepSeek
-  // 40+. Sonnet now ~75% of sessions when code pool governs.
+  { provider: "openrouter", model: "anthropic/claude-sonnet-5.5", weight: 1 },
+  // R-080: gemini-3.6-flash dropped — measured pools of 9-21 names.
+  // R-085: DeepSeek dropped from the PICKED pool too — Chrome round 8
+  // dental DeepSeek session 2/24 available, coffee DeepSeek 33% vs
+  // Sonnet sessions consistently higher avail + relevance. Sonnet-only
+  // picking; DeepSeek + mini remain fallback ATTEMPTS if Sonnet fails
+  // entirely (see attempts below). Cost ~2.1c/fetch vs ~1.8c weighted.
 ];
 const LAST_RESORT = { provider: "openrouter", model: "openai/gpt-4o-mini" };
 function parsePool(raw) {
@@ -562,7 +564,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
-  ["clarityn", null], ["tenable", null], ["ovenly", null], ["cinnabon", null], ["panera", null], ["chipotle", null], ["sweetgreen", null], ["dominos", null], ["crumbl", null], ["levain", ["bakery","bread","cookie","cafe","coffee"]], ["milkbar", null], ["momofuku", null], ["bluebottle", null], ["dutchbros", null], ["nothingbundt", null], ["insomniacookies", null], ["magnolia", ["bakery","cake","cupcake"]], ["shakeshack", null], ["pizzahut", null], ["pretamanger", null], ["greggs", ["bakery","food","cafe"]], ["timhortons", null], ["dunkin", null], ["krispykreme", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["ansible", null], ["hearsay", null], ["luminar", null], ["threadtheory", null], ["thread theory", null], ["hubspot", null], ["salesforce", null], ["zendesk", null], ["intercom", null], ["freshdesk", null], ["helpscout", null], ["drift", ["chat","support","software"]], ["crisp", ["chat","support","software"]], ["tawk", null], ["livechat", null], ["olark", null], ["gorgias", null], ["kustomer", null], ["frontapp", null], ["missive", null], ["superhuman", null], ["linear", ["software","app","tech"]], ["vercel", null], ["netlify", null], ["supabase", null], ["firebase", null], ["mongodb", null], ["snowflake", null], ["datadog", null], ["sentry", ["software","app","tech"]], ["atlassian", null], ["asana", null], ["monday", ["work","project","software"]], ["clickup", null], ["airtable", null], ["webflow", null], ["framer", ["design","web","software"]], ["canva", null], ["figma", null], ["miro", ["board","collab","software"]], ["loom", ["video","record","software"]], ["calendly", null], ["typeform", null], ["stripe", ["pay","fintech","billing"]], ["square", ["pay","pos","fintech"]], ["adyen", null], ["plaid", null], ["brex", null], ["ramp", ["fintech","card","expense"]], ["mercury", ["bank","fintech"]], ["revolut", null], ["wise", ["money","transfer","fintech"]], ["n26", null], ["monzo", null], ["starling", ["bank","fintech"]], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
+  ["clarityn", null], ["tenable", null], ["ovenly", null], ["cinnabon", null], ["panera", null], ["chipotle", null], ["sweetgreen", null], ["dominos", null], ["crumbl", null], ["levain", ["bakery","bread","cookie","cafe","coffee"]], ["milkbar", null], ["momofuku", null], ["bluebottle", null], ["dutchbros", null], ["nothingbundt", null], ["insomniacookies", null], ["magnolia", ["bakery","cake","cupcake"]], ["shakeshack", null], ["pizzahut", null], ["pretamanger", null], ["greggs", ["bakery","food","cafe"]], ["timhortons", null], ["dunkin", null], ["krispykreme", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["ansible", null], ["ansibly", null], ["tassimo", null], ["dentium", null], ["hearsay", null], ["luminar", null], ["threadtheory", null], ["thread theory", null], ["hubspot", null], ["salesforce", null], ["zendesk", null], ["intercom", null], ["freshdesk", null], ["helpscout", null], ["drift", ["chat","support","software"]], ["crisp", ["chat","support","software"]], ["tawk", null], ["livechat", null], ["olark", null], ["gorgias", null], ["kustomer", null], ["frontapp", null], ["missive", null], ["superhuman", null], ["linear", ["software","app","tech"]], ["vercel", null], ["netlify", null], ["supabase", null], ["firebase", null], ["mongodb", null], ["snowflake", null], ["datadog", null], ["sentry", ["software","app","tech"]], ["atlassian", null], ["asana", null], ["monday", ["work","project","software"]], ["clickup", null], ["airtable", null], ["webflow", null], ["framer", ["design","web","software"]], ["canva", null], ["figma", null], ["miro", ["board","collab","software"]], ["loom", ["video","record","software"]], ["calendly", null], ["typeform", null], ["stripe", ["pay","fintech","billing"]], ["square", ["pay","pos","fintech"]], ["adyen", null], ["plaid", null], ["brex", null], ["ramp", ["fintech","card","expense"]], ["mercury", ["bank","fintech"]], ["revolut", null], ["wise", ["money","transfer","fintech"]], ["n26", null], ["monzo", null], ["starling", ["bank","fintech"]], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -628,6 +630,21 @@ function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0) + Ma
 // tranche; unknown next; taken only fill. Soup/trademark/truncated
 // names sink below every clean tier however available they are, and a
 // genuinely irrelevant available name (fit < 5) does not lead.
+const BLEED_SETS = [
+  { brief: /coffee|cafe|espresso|bakery|restaurant|barista/, roots: ["brew","bean","caf","roast","espresso","barista","mocha","latte"] },
+  { brief: /dental|dentist|clinic|medical|orthodont/, roots: ["dent","molar","smile","tooth","teeth","gum"] },
+  { brief: /bakery|bread|cake|pastry/, roots: ["sourdough","croissant","dough","crumb","flour","bake"] },
+  { brief: /clothing|fashion|apparel|wardrobe/, roots: ["loom","weave","linen","tailor","drape","stitch"] },
+];
+function foreignBleed(clean, words) {
+  const ctx = words.join(" ");
+  for (const set of BLEED_SETS) {
+    if (set.brief.test(ctx)) continue;
+    // Only strong industry roots (4+ letters, distinctive) count.
+    if (set.roots.some(r => r.length >= 4 && clean.includes(r))) return true;
+  }
+  return false;
+}
 function rankTier(c) {
   // R-083 HARD availability tiers: critique adjustment (in composite)
   // can only order names WITHIN a tier — tier separation is 1000 points
@@ -637,7 +654,7 @@ function rankTier(c) {
   // all taken, because taken fit>=17 shared tier 1 with available names
   // and critique score overrode the availability bonus.
   if (c._critFlag || c._risk) return 4; // critique-flagged / trademark: hard demote
-  if (c._soup || c._trunc || c._dictTrap || c._satFiller) return 4;
+  if (c._soup || c._trunc || c._dictTrap || c._satFiller || c._bleed) return 4;
   if (c._fit < 5) return 4; // weak-fit never leads, available or not
   if (c._status === "avail" && c._fit >= 8) return 0;   // available strong-fit
   if (c._status === "avail" && c._fit >= 6) return 1;   // available moderate-fit
@@ -739,7 +756,7 @@ export async function onRequestPost({ request, env }) {
       // when available — DeepSeek tech sessions measured 4/24 available
       // with obvious taken coinages vs Sonnet 11/24 in the same run.
       const briefText0 = ((Array.isArray(b.keywords)?b.keywords:[b.keywords||""]).join(" ") + " " + (b.description||""));
-      if (SATURATED_RE.test(briefText0)) {
+      if (SATURATED_RE.test(briefText0) || /\b(dental|dentist|clinic|medical|health|orthodont|veterinar|pharmacy|therapy|wellness clinic)\b/i.test(briefText0)) { // R-085 dental/medical -> Sonnet (DeepSeek dental 2/24 Chrome r8)
         const sonnet = pool.find(e => /claude-sonnet/.test(e.model));
         if (sonnet) picked = sonnet;
       }
@@ -749,10 +766,14 @@ export async function onRequestPost({ request, env }) {
       // is appended as a last-resort attempt only — reached solely if
       // both pool attempts fail entirely. Env-set pools are untouched.
       if (env.AI_POOL == null || String(env.AI_POOL).trim() === "") {
-        const p = PROVIDERS[LAST_RESORT.provider];
-        const key = p && keyOf(env, p);
-        if (key && !attempts.some(e => e.model === LAST_RESORT.model))
-          attempts.push({ provider: { name: LAST_RESORT.provider, ...p, key }, model: LAST_RESORT.model, weight: 0 });
+        // R-085 fallback chain: DeepSeek, then mini — only reached if
+        // Sonnet fails entirely; never picked for a session.
+        for (const fb of [{ provider: "openrouter", model: "deepseek/deepseek-chat" }, LAST_RESORT]) {
+          const p = PROVIDERS[fb.provider];
+          const key = p && keyOf(env, p);
+          if (key && !attempts.some(e => e.model === fb.model))
+            attempts.push({ provider: { name: fb.provider, ...p, key }, model: fb.model, weight: 0 });
+        }
       }
     } else {
       const provider = pickProvider(env);
@@ -809,12 +830,13 @@ export async function onRequestPost({ request, env }) {
       excl.length ? `Never use these words, prefixes or suffixes: ${excl.join(", ")}.` : "",
       likedArr.length ? `The user liked these names — generate more in a similar spirit, but not copies: ${likedArr.slice(0, 24).join(", ")}.` : "",
       avoid.size ? avoidPrompt(avoid) : "",
+      `BRIEF ISOLATION: invent ONLY for the business described above. Never import vocabulary from other industries (no coffee/brew/bean roots unless this is a coffee business, no dental roots unless dental, no bakery roots unless bakery) — cross-industry names are failures however catchy.`,
       `THE BRIEF IS EVERYTHING: every name must visibly connect to this business — its keywords${b.description ? ", its description above (weight it heavily)" : ""}, its industry, or the feeling its customer wants. Apply this test to each name before including it: could this name equally suit an unrelated business? If yes, discard it and invent a better-fitting one. A customer hearing the name should sense what the business is or how it feels.`,
       `HOW TO COIN: build invented names from meaningful parts — blend, truncate or echo real words from the brief's world (the way Spotify echoes "spot/identify", Zillow echoes "zillion/pillow", Kodak is short and snap-happy). Every coined name must be pronounceable on first reading and spellable after hearing it once. BANNED: random letter combinations, unpronounceable consonant clusters, names with no discernible link to the brief, keyword-plus-generic-suffix builds (keyword+hub, +ly, +nest, +pro, +go, +up, +labs, +flow, +wave, +sync, +base, +spot, +loop, +forge), and obvious dictionary compounds.`,
       `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
-      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Tassimo, Dentium, Ansibly, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
       `SPELLING AND SOUND: every name must read cleanly aloud with no spelling stumble — no double-vowel-plus-e endings (Softoothe pattern), no dropped letters (Fulcloth pattern), no awkward respellings a customer would misread (Ansawell pattern). Banned fashionable endings: -oro, -aire, -voir, -lume.`,
       batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
       /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
@@ -911,6 +933,11 @@ export async function onRequestPost({ request, env }) {
         + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero|ent|ence|ari|ory|lith|lyt|vire|exe)$/.test(c._clean) ? 18 : 0) // latin-SaaS trap, usually taken (R-076/R-077)
         + (SATURATED_RE.test(words.join(" ")) && /^(task|work|flow|plan|sync|clear|smart|stream|opti|celer|effi)/.test(c._clean) ? 14 : 0); // overused tech roots (R-077)
       c._dictTrap = dictionaryTrap(c._clean, b.style);
+      // R-085 cross-brief bleed: coffee roots surfaced in a dental
+      // session (Chrome r8). Foreign-industry roots absent from the
+      // brief are penalised + demoted, never checked first.
+      c._bleed = foreignBleed(c._clean, words);
+      if (c._bleed) c._qualityPenalty += 30;
       c._satFiller = SATURATED_RE.test(words.join(" ")) && b.style !== "realwords" && b.style !== "phrase" && saturatedFiller(c._clean); // R-083
       c._attrGroups = (attrs.groups || []).map((g,gi)=>g.roots.some(r=>r.length>=4 && c._clean.includes(r.slice(0,Math.min(r.length,6))))?gi:-1).filter(gi=>gi>=0);
       c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
@@ -1002,7 +1029,7 @@ export async function onRequestPost({ request, env }) {
     // quota: every brief attribute >=3 names in the first tranche
     // where the pool allows (second-clause coverage, round 6: 2/5).
     const quota = Math.min(Math.ceil(count * 0.5), 12);
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._satFiller && !c._critFlag && c._fit >= 6;
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && !c._satFiller && !c._bleed && !c._critFlag && c._fit >= 6;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     const availCount = list => list.filter(c => c._status === "avail").length;
@@ -1092,7 +1119,7 @@ export async function onRequestPost({ request, env }) {
     };
     stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 84); stats.batchIndex = batchIndex; // back-compat for older frontends
     const out = candidates.slice(0, 84) // R-076/R-084: return full checked pool; frontend reveals in tranches
-      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
+      .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [] }));
     return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, stats, diag }); // R-083 attribute lines for frontend quota
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
