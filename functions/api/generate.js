@@ -72,7 +72,7 @@
 const STYLE_GUIDE = {
   auto: "a mix led by invented-but-suggestive brandable names (like Google, Zillow), with a few evocative or compound names — every name must still point at this business",
   brandable: "invented brandable names like Google, Zillow, Kodak — coined from meaningful roots of THIS brief (blend or truncate words from the keywords, description, industry or customer feeling), suggestive of the business, never random letters",
-  evocative: "evocative names like RedBull, Virgin — a vivid metaphor or image drawn from this business's world: what it does, how it feels, what the customer gains",
+  evocative: "evocative names like RedBull, Virgin — a vivid metaphor or image drawn from this business's world: what it does, how it feels, what the customer gains. NEVER a plain dictionary word or trade term on its own (Sartorial, Selvage, Gabardine, Inseam are failures): distinctive two-word fusions or coined-evokative names only",
   phrase: "short phrases like Dollar Shave Club or Swoon & Marry — EXACTLY two or three separate real words in every name, forming a catchy phrase that says something true about this business or its customer; never one fused compound word",
   compound: "compound words like FedEx, Microsoft, Snapchat — exactly one fused word made from two meaningful parts, at least one part drawn from this brief's world and the other an unexpected image, benefit or sound (never the raw keyword plus a generic suffix, never a plain descriptive pair)",
   alternate: "alternate spellings like Lyft, Fiverr, Flickr — a real word connected to this business, respelled in a distinctive but still readable way",
@@ -329,9 +329,19 @@ const ATTRIBUTE_CUES = [
 ];
 function extractAttributes(keywords, description){
   const text=(keywords+" "+(description||"")).toLowerCase();
-  const lines=[], cueRoots=new Set();
-  for(const [re,line,roots] of ATTRIBUTE_CUES) if(re.test(text)){ lines.push(line); roots.forEach(r=>cueRoots.add(r)); }
-  return { lines, cueRoots:[...cueRoots] };
+  const lines=[], cueRoots=new Set(), groups=[];
+  for(const [re,line,roots] of ATTRIBUTE_CUES) if(re.test(text)){ lines.push(line); roots.forEach(r=>cueRoots.add(r)); groups.push({line,roots}); }
+  return { lines, cueRoots:[...cueRoots], groups };
+}
+// Plain dictionary / trade-term trap (R-081): Evocative batches served
+// Sartorial/Selvage/Gabardine/Inseam — dictionary words, unownable,
+// almost always registered, and menswear-skewed for a unisex brief.
+const DICTIONARY_TRAP = new Set(["sartorial","selvage","selvedge","gabardine","inseam","hemline","lapel","pleat","pleats","twill","herringbone","seersucker","chambray","poplin","organza","tulle","sateen","jacquard","brocade","damask","tweed","flannel","corduroy","denim","khaki","linen","cotton","silk","wool","cashmere","velvet","satin","lace","leather","suede","canvas","wardrobe","garment","tailoring","couture","atelier","boutique","apparel","fashion","clothing","textile","fabric","thread","stitch","seam","drape","weave","loom","knit","woven","tailored","bespoke","menswear","womenswear","suiting","blazer","trouser","trousers","shirt","dress","gown","skirt","jacket","coat","vest","collar","cuff","button","zipper","pocket","sleeve","waistband","outseam","rise","yoke","dart","gusset","placket","vent","notch","peak","shawl","tuxedo","morningcoat","frock","haberdashery","millinery","hosiery","lingerie","corsetry","boning","interfacing","lining","facing","binding","piping","fringe","tassel","embroidery","applique","monogram","initials","crest","emblem","insignia","regalia","uniform","livery","costume","ensemble","outfit","attire","garb","raiment","vestment","robe","tunic","kaftan","kimono","sari","poncho","cape","cloak","mantle","shawlwrap"]);
+function dictionaryTrap(clean, styleKey){
+  if(DICTIONARY_TRAP.has(clean)) return true;
+  // Single plain dictionary word in Evocative (no fusion, no twist).
+  if(styleKey==="evocative" && COMMON_WORDS.has(clean)) return true;
+  return false;
 }
 // Fit score (R-056): how well a name belongs to THIS brief. Model ordering
 // is the strongest signal (it saw the brief); morpheme overlap, sound and
@@ -382,6 +392,9 @@ function fitScore(c, words, styleKey, attrs) {
   // Single common dictionary words are almost always registered and
   // unownable as brands (R-076 taken-risk demotion).
   if (COMMON_WORDS.has(s)) score -= 8;
+  if (dictionaryTrap(s, styleKey)) score -= 18; // R-081 plain dictionary/trade term
+  if (/(oo[a-z]e|fulcloth|ansawell|sawell|fulfil[^l]|welcom[^e])/.test(s)) score -= 14; // spelling stumbles Softoothe/Fulcloth/Ansawell (R-081)
+  if (/(.)\1[a-z]e$/.test(s) && !/(coffee|toffee|giraffe|committee|employee|referee|degree|agree|free|tree|see|bee|fee|knee|three|flee|glee|spree|twee|dundee|yankee|marquee|settee|soiree|entree|puree|fiancee|negligee|protegee|divorcee|matinee|jubilee|corvee|levee|razee|fusee|topee|rupee|warranty|guarantee)$/.test(s)) score -= 8;
   // Attribute-cue credit (R-078): names carrying brief-attribute cues
   // (gentle, premium, artisan, SMB-ally...) score as fit.
   if (attrs && attrs.cueRoots.some(r => r.length >= 4 && s.includes(r.slice(0, Math.min(r.length, 6))))) score += 3;
@@ -423,9 +436,9 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less"];
+const SOUP_ENDINGS = ["arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less", "oro", "aire", "voir", "lume"]; // R-081: -oro/-aire/-voir/-lume
 const SOUP_NATURAL = new Set([
-  "sahara", "mascara", "camera", "nova", "supernova", "casanova",
+  "sahara", "mascara", "camera", "nova", "supernova", "casanova", "volume", "perfume", "resume", "millionaire", "billionaire", "solitaire", "questionnaire", "reservoir", "repertoire", "abattoir", "boudoir", "toro", "moro", "coro",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
   "boutique", "unique", "antique", "critique", "physique", "aurora", "flora", "fauna", "magnolia", "victoria", "gloria", "euphoria", "utopia", "silhouette", "gazelle", "pasture", "nature", "future", "venture", "texture", "couture", "aperture",
 ]);
@@ -478,7 +491,7 @@ const BRAND_TOKENS = [
   ["uber", ["ride", "taxi", "car", "charg", "ev"]], ["tesla", ["ev", "charg", "car", "electric"]],
   ["apple", ["tech", "app", "software", "phone"]], ["zoom", ["video", "meet", "call"]],
   ["slack", ["chat", "team", "work"]], ["notion", ["note", "productiv", "workspace"]],
-  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["aether", ["tech","app","software","cloud","data","ai"]],
+  ["clarityn", null], ["tenable", null], ["vestiaire", null], ["vestaire", null], ["kindle", null], ["callaway", null], ["gucci", null], ["prada", null], ["chanel", null], ["rolex", null], ["cartier", null], ["balenciaga", null], ["givenchy", null], ["versace", null], ["armani", null], ["burberry", null], ["lululemon", null], ["patagonia", null], ["colgate", null], ["gillette", null], ["kleenex", null], ["xerox", null], ["nintendo", null], ["playstation", null], ["minecraft", null], ["fortnite", null], ["roblox", null], ["duolingo", null], ["headspace", null], ["doordash", null], ["grubhub", null], ["zillow", null], ["redfin", null], ["etsy", ["shop","store","market","handmade","craft"]], ["ebay", null], ["walmart", null], ["costco", null], ["ikea", null], ["lego", null], ["hermes", ["fashion","luxury","bag","clothing"]], ["zara", ["fashion","clothing","apparel"]], ["uniqlo", null], ["gap", ["clothing","fashion","apparel"]], ["jcrew", null], ["ralphlauren", null], ["tommyhilfiger", null], ["calvinklein", null], ["hugoboss", null], ["lacoste", null], ["puma", ["shoe","sport","athletic","clothing"]], ["reebok", null], ["newbalance", null], ["converse", ["shoe","sneaker","clothing"]], ["vans", ["shoe","sneaker","skate"]], ["aether", ["tech","app","software","cloud","data","ai"]],
   ["bazaar", ["wedd", "fashion", "brid"]], ["glamour", ["wedd", "fashion", "beauty"]],
   ["cosmopolitan", ["wedd", "fashion", "beauty"]],
 ];
@@ -537,20 +550,23 @@ function notePattern(c, counts) {
 // strong available names (Zenmolar) buried below taken ones. +12 surfaces
 // clean available names while a genuinely irrelevant available name
 // (low fit) still loses to a strong-fit taken one.
-const AVAIL_BONUS = { avail: 14, unknown: 4, taken: 0 }; // R-080: availability must not outrank fit (Painlume/Threfton/Supvizio led tranches) // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
+const AVAIL_BONUS = { avail: 18, unknown: 5, taken: 0 }; // R-081: availability enters rank within fit bands // R-080: availability must not outrank fit (Painlume/Threfton/Supvizio led tranches) // R-078 fit bands: strong-fit taken may enter top 10, available still dominate tranche via quota+frontend loop
 function baseScore(c) { return c._fit - c._qualityPenalty; }
-function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0); }
+function composite(c) { return baseScore(c) + (AVAIL_BONUS[c._status] || 0) + Math.min(c._attrCount || 0, 3) * 1.5; } // R-081 attribute-coverage credit
 // Tiered ranking (R-077): clean available names dominate the first
 // tranche; unknown next; taken only fill. Soup/trademark/truncated
 // names sink below every clean tier however available they are, and a
 // genuinely irrelevant available name (fit < 5) does not lead.
 function rankTier(c) {
-  if (c._risk || c._soup || c._trunc) return 3;
-  if (c._fit < 7) return 2; // weak-fit names never lead, available or not (R-080)
-  if (c._status === "avail" && c._fit >= 9) return 0;
-  if (c._status === "unknown" && c._fit >= 12) return 0;
-  if (c._status === "taken" && c._fit >= 15) return 0; // only exceptional taken fits share the top band
-  return 1;
+  // R-081: clothing top-10 was 60% taken while available good names sat
+  // at #20-24. Available strong-fit first; taken only when exceptional.
+  if (c._risk || c._soup || c._trunc || c._dictTrap) return 3;
+  if (c._status === "avail" && c._fit >= 8) return 0;
+  if (c._status === "avail" && c._fit >= 7) return 1;
+  if (c._status === "unknown" && c._fit >= 12) return 1;
+  if (c._status === "taken" && c._fit >= 17) return 1; // only exceptional taken fits near the top
+  if (c._fit < 7) return 3; // weak-fit names never lead, available or not
+  return 2;
 }
 function tieredScore(c) { return -rankTier(c) * 1000 + composite(c); }
 function greedyOrder(list, scoreFn) {
@@ -609,7 +625,7 @@ const COMPOUND_ANGLES = [
 ];
 const SATURATED_RE = /\b(tech|software|saas|app|apps|ai|data|digital|platform|fintech|crypto|cloud|automation|analytics|cybersecurity|devtools|api|ml|machine learning|startup software)\b/i;
 const FEWSHOT = {
-  evocative: "Worked examples of the standard: two REAL English words fused (or one real evocative word), instantly picturable AND tone-matched to the brief attributes — premium/minimalist clothing pattern: NomadGrey, AtelierSlate, MarbleThread, QuietTailor (restraint + garment cue, NOT nature clichés like CedarCotton/ThreadMeadow). Warm bakery pattern: HearthCrumb, GoldenWhisk. Invented suffixes (-vo, -ure, -ora, -ia, -elle) are failures in this style.",
+  evocative: "Worked examples of the standard: two REAL English words fused in an unexpected pairing, or a coined-evokative twist — instantly picturable AND tone-matched to the brief attributes. Premium/minimalist clothing pattern: NomadGrey, AtelierSlate, QuietWardrobe, StillDrape (restraint + garment cue, young-professional and timeless, gender-neutral unless the brief says menswear/womenswear; NOT nature clichés, NOT plain dictionary/tailoring terms like Sartorial/Selvage/Gabardine/Inseam, NOT menswear-coded suiting vocabulary). Warm bakery pattern: HearthCrumb, GoldenWhisk. Invented suffixes (-vo, -ure, -ora, -ia, -elle, -oro, -aire, -voir, -lume) are failures in this style.",
   brandable: "Worked examples of the standard: coined names (6-10 letters) from brief morphemes — dental pattern: Mendenta, Molarine (root + natural ending); coffee pattern: Mochaire, Brewlume; tech-support pattern: Resolva is taken-style, aim for distinctive compressions of resolve/answer/relief roots. Two-word compounds (EmberSolve, CoveAnswer) are STYLE FAILURES here — that is Evocative, not Brandable.",
   compound: "Worked examples of the standard: brief root + unexpected concrete image fused in one word, tone-matched to the attributes — both halves meaningful, neither half a generic suffix, neither half a nature-template word unless the brief is outdoors.",
   phrase: "Worked examples of the standard: Swoon & Marry, Dollar Shave Club pattern — two or three real words with a promise or image, sayable in conversation.",
@@ -671,12 +687,12 @@ export async function onRequestPost({ request, env }) {
     attrs.natureBrief = briefIsNature(briefWords(kwList, b.description));
     const STYLE_CONTRACT = {
       brandable: "STYLE CONTRACT (strict, every model): Brandable = coined single words, 6-10 letters (prefer 7-10: shorter coinages are mostly registered), built from brief morphemes with an uncommon letter combination or unexpected syllable overlap. Two-word compounds, CamelCase pairs and nature-word names are failures. If it reads as two English words, discard it.",
-      evocative: "STYLE CONTRACT (strict): Evocative = real-word imagery TONE-MATCHED to the brief attributes below. Premium/minimalist briefs get restraint and garment/tailoring cues, not nature clichés. Warm/artisan briefs get hearth/craft cues. DISTINCTIVENESS: plain descriptive pairs (FabricLine, TailorMark, Hemline pattern) are registered — at least half the names must pair words nobody pairs in this category or carry a coined twist, 8-13 letters.",
+      evocative: "STYLE CONTRACT (strict): Evocative = distinctive two-word fusions or coined-evokative names, TONE-MATCHED to the brief attributes below. BANNED: plain dictionary words and trade/tailoring terms standing alone (Sartorial, Selvage, Selvedge, Gabardine, Inseam, Hemline, Lapel, Pleat, Twill, Herringbone pattern) — unownable and registered. Premium/minimalist briefs get restraint, young-professional polish and timelessness, gender-neutral unless the brief specifies menswear/womenswear — no menswear skew, no suiting-shop vocabulary. Warm/artisan briefs get hearth/craft cues. DISTINCTIVENESS: plain descriptive pairs (FabricLine, TailorMark pattern) are registered — at least two thirds must pair words nobody pairs in this category or carry a coined twist, 8-13 letters.",
       compound: "STYLE CONTRACT (strict): one fused word, both halves meaningful and attribute-mapped.",
       phrase: "STYLE CONTRACT (strict): two or three separate real words, attribute-mapped.",
       auto: "STYLE CONTRACT: mostly short coined brandables; any evocative/compound names must be tone-matched to the attributes.",
     }[b.style] || "";
-    const attrSection = attrs.lines.length ? `BRIEF ATTRIBUTES (extracted — every name must visibly map to at least one attribute, and none may contradict one):\n- ${attrs.lines.join("\n- ")}` : "";
+    const attrSection = attrs.lines.length ? `BRIEF ATTRIBUTES (extracted — every name must visibly map to at least one attribute, and none may contradict one):\n- ${attrs.lines.join("\n- ")}\nATTRIBUTE CHECKLIST (strict): across your whole list, EVERY attribute above must be visibly covered by at least 4 names — including second-clause attributes (bright smiles, AI/automation, young professionals, timeless, celebration) that are easy to drop. Before replying, check each attribute off; if one is uncovered, replace your weakest names with names carrying it.` : "";
     const avoid = new Set([...avoidArr, ...likedArr].map(s => String(s).toLowerCase()));
 
     // Parallel fan-out with a soft deadline: smaller concurrent asks finish
@@ -709,7 +725,10 @@ export async function onRequestPost({ request, env }) {
       `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
       `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
       `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
-      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike or similar, and no coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      `TRADEMARK SAFETY: never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
+      `SPELLING AND SOUND: every name must read cleanly aloud with no spelling stumble — no double-vowel-plus-e endings (Softoothe pattern), no dropped letters (Fulcloth pattern), no awkward respellings a customer would misread (Ansawell pattern). Banned fashionable endings: -oro, -aire, -voir, -lume.`,
+      batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
+      /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
       attrs.natureBrief ? "" : `NATURE-TEMPLATE BAN: do not use Ember, Cove, Dew, Lark, Meadow, Nest, Aura, Hush, Fern, Willow, Grove, Haven, Harbor, Summit, Breeze, Bloom or similar nature-template words — this brief is not about nature, and those names fit any business, which is a failure. At most one name in the whole list may contain any such word.`,
       FEWSHOT[b.style] || FEWSHOT.auto,
       `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix and at most 2 the same closing tail; at most 3 names may start with any keyword root (no Dent-/Smil-/Caf-/Brew- hammering) and at most 3 may end with a keyword-derived ending (-dent, -dental, -cafe, -brew). Most names must approach the brief sideways — metaphor, feeling, customer outcome, attribute cues — not by repeating the keyword. At least half the names must NOT start with a keyword root, and at least half must be 7-10 letters with a distinctive twist (syllable overlap, uncommon consonant pairing, foreign/industry root) — obvious root+ending coinages are registered. Every name must open differently in sound.`,
@@ -800,6 +819,8 @@ export async function onRequestPost({ request, env }) {
       c._qualityPenalty = c._soup + c._trunc + (c._risk ? 60 : 0)
         + (SATURATED_RE.test(words.join(" ")) && /(a|ora|ify|vox|vix|ix|ex|is|us|ica|ytic|anta|elo|ero|ent|ence|ari|ory|lith|lyt|vire|exe)$/.test(c._clean) ? 18 : 0) // latin-SaaS trap, usually taken (R-076/R-077)
         + (SATURATED_RE.test(words.join(" ")) && /^(task|work|flow|plan|sync|clear|smart|stream|opti|celer|effi)/.test(c._clean) ? 14 : 0); // overused tech roots (R-077)
+      c._dictTrap = dictionaryTrap(c._clean, b.style);
+      c._attrCount = (attrs.groups || []).filter(g => g.roots.some(r => r.length >= 4 && c._clean.includes(r.slice(0, Math.min(r.length, 6))))).length;
       c._root = rootKey(c._clean, words);
       c._tail = tailKey(c._clean);
     });
@@ -816,6 +837,8 @@ export async function onRequestPost({ request, env }) {
         + (saturated && c._clean.length >= 9 ? 5 : saturated && c._clean.length <= 7 ? -8 : 0)
         + (GENERIC_SUFFIX.test(c._clean) || GENERIC_TAIL.test(c._clean) ? -8 : 0)
         + (COMMON_WORDS.has(c._clean) ? -10 : 0)
+        + (c._dictTrap ? -16 : 0) // R-081 don't spend RDAP checks on dictionary filler
+        + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
@@ -841,8 +864,8 @@ export async function onRequestPost({ request, env }) {
     // swapping in available fits above the fit floor, never soup, never
     // trademark risks, never irrelevant names.
     const ordered = greedyOrder(candidates, c => tieredScore(c));
-    const quota = Math.min(Math.ceil(count * 0.33), 12); // R-080: fit-first quota
-    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && c._fit >= 8;
+    const quota = Math.min(Math.ceil(count * 0.5), 12); // R-081: half the first tranche available when pool allows
+    const cleanAvail = c => c._status === "avail" && !c._risk && !c._soup && !c._trunc && !c._dictTrap && c._fit >= 7;
     let selected = ordered.slice(0, count);
     const rest = ordered.slice(count);
     let availInBatch = selected.filter(c => c._status === "avail").length;

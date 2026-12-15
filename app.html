@@ -206,8 +206,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=65"></script>
-<script src="cards.js?v=65"></script>
+<script src="generator.js?v=66"></script>
+<script src="cards.js?v=66"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -446,7 +446,13 @@ function showModelTag(d){
   const el=$('model-tag'); if(!el)return;
   if(d&&d.model){
     const short=String(d.model).split('/').pop();
-    el.textContent='model: '+short; // R-076: never show internal fallback state
+    // R-081: per-batch tag — if the model changes between batches
+    // (fallback), say so instead of silently relabelling everything.
+    window._nlModels=window._nlModels||[];
+    const batchNo=batchesLoaded+1;
+    if(!window._nlModels.length||window._nlModels[window._nlModels.length-1].model!==short)
+      window._nlModels.push({batch:batchNo,model:short});
+    el.textContent='model: '+window._nlModels.map((m,i)=>i===0?m.model:`batch ${m.batch}: ${m.model}`).join(' · ');
     window._nlModel=short;
     el.style.display='';
   }else el.style.display='none';
@@ -474,7 +480,7 @@ async function fetchBatch(token){
   }finally{clearTimeout(timer);if(activeFetchController===ctl)activeFetchController=null;}
 }
 const GENERIC=new Set(['app','web','pro','hub','lab','labs','go','my','get','try','use','ren','ai','io','hq','ly','fy','name','brand','shop','store','online','site','tech','soft','cloud','data','media','group','world','best','top','one','all','new','free','easy','fast','smart']);
-const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique|vox|vix|ify)$/;
+const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique|vox|vix|ify|oro|aire|voir|lume)$/; // R-081
 const TRUNC_END=/(shp|chp|br|cr|dr|fr|gr|pr|tr|bl|cl|fl|gl|pl|ae|ai|ei|oi|ift|istil|yte|vish|vanta|essent|nye)$/;
 const TEMPLATE_FE=['ember','cove','dew','lark','meadow','nest','aura','hush','fern','willow','grove','haven','harbor','summit','breeze','bloom','cedar','trail','vine','plume','loom','weave','thread'];
 function qualityOk(name,kws,maxlen,allowSoup){
@@ -538,18 +544,21 @@ function nearDupeFE(a,b){
   return false;
 }
 function tierOf(n){
+  // R-081 mirror of server rankTier: available strong-fit first,
+  // taken only when exceptional (clothing top-10 was 60% taken).
   const clean=cleanOf(n.name);
-  if(n.soup||n.risk||TRUNC_END.test(clean))return 3;
-  if(typeof n.fit==='number'&&n.fit<7)return 2;
+  if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 3;
   const f=typeof n.fit==='number'?n.fit:8;
-  if(n.domainStatus==='avail'&&f>=9)return 0;
-  if(n.domainStatus==='taken'&&f>=15)return 0;
-  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=12)return 0;
-  return 1;
+  if(n.domainStatus==='avail'&&f>=8)return 0;
+  if(n.domainStatus==='avail'&&f>=7)return 1;
+  if(n.domainStatus!=='avail'&&n.domainStatus!=='taken'&&f>=12)return 1;
+  if(n.domainStatus==='taken'&&f>=17)return 1;
+  if(f<7)return 3;
+  return 2;
 }
 function orderScore(n){
   const base=(typeof n.score==='number'?n.score:(typeof n.fit==='number'?n.fit:8));
-  return base+(n.domainStatus==='avail'?14:n.domainStatus==='taken'?0:4);
+  return base+(n.domainStatus==='avail'?18:n.domainStatus==='taken'?0:5);
 }
 function selectTranche(limit){
   // Peek-select up to `limit` names without consuming the queue.
@@ -577,6 +586,9 @@ function selectTranche(limit){
     }
     if(picked.length>=limit)break;
   }
+  // R-081: display order = tier/orderScore, not selection order —
+  // diversity caps must not strand available names at #20-24.
+  picked.sort((a,b)=>tierOf(a)-tierOf(b)||orderScore(b)-orderScore(a));
   return picked;
 }
 async function revealTranche(token){
@@ -610,8 +622,10 @@ async function nextBatch(token){
       const avail=preview.filter(n=>n.domainStatus==='avail'&&tierOf(n)===0).length; // clean available in tranche
       const full=preview.length>=BATCH;
       if(full&&avail>=availTarget)break;
-      if(!isFirst&&full&&attempt===0)break; // later tranche filled from queue: no fetch
-      if(full&&avail>=availTarget)break;
+      // R-081: later tranches also top up for availability (target
+      // >=25% = 6/24) with at most one extra fetch — scroll batches
+      // decayed to 6.3% available dictionary filler. maxFetches=2
+      // bounds this to a single extra pool per tranche.
       if(attempt>0&&Date.now()-startedAt>14000)break; // latency guard
       if(fetchCount>=MAX_FETCHES)break;
       if(isFirst&&attempt===1)$('first-load-text').textContent='Checking more names for available .coms…';
@@ -659,7 +673,7 @@ function fitOf(item){
   return f;
 }
 function compositeOf(el){
-  const bonus=el.dataset.status==='avail'?14:el.dataset.status==='taken'?0:5;
+  const bonus=el.dataset.status==='avail'?18:el.dataset.status==='taken'?0:5; // R-081
   const base=el.dataset.score!==undefined&&el.dataset.score!==''?+el.dataset.score:(+el.dataset.fit||0);
   return base+bonus;
 }
@@ -794,7 +808,7 @@ function updateStatusLine(){
   if(view!=='results')return;
   $('rtitle').textContent='Your name ideas';
   unknownShown=pendingChecks.size;
-  let msg=`${totalShown} names · best fits first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''} · keep scrolling for more`;
+  let msg=`${totalShown} names · best fits first, available .coms first · ${availShown} with .com available${unknownShown?` · ${unknownShown} still checking`:''}`;
   if(aiDown)msg+=' · Live AI is busy right now — showing instant ideas, domain checks still live';
   $('rstatus').textContent=msg;
   // Footer note must settle with the cards (R-079): taken resolutions
@@ -803,8 +817,9 @@ function updateStatusLine(){
 }
 function refreshMoreNote(){
   unknownShown=pendingChecks.size;
-  const paused=scrollGate.paused?' Auto-loading paused —':'';
-  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}.${paused} Keep scrolling, or:`;
+  // R-081 copy: "Keep scrolling" contradicted the auto-load pause.
+  const tail=scrollGate.paused?' Auto-loading paused — generate more when you are ready:':' Scroll for more, or generate more:';
+  $('more-note').textContent=`${totalShown} names so far — ${availShown} with .com available${unknownShown?`, ${unknownShown} still checking`:''}.${tail}`;
 }
 function syncGenButton(){
   const b=$('generate-btn');
@@ -848,7 +863,7 @@ async function startGenerate(){
   autoTranches=0; scrollGate={baseline:window.scrollY,armed:false,paused:false};
   briefHash=briefHashOf(keywords(),$('desc').value,style);
   disliked=dislikedByBrief.get(briefHash)||new Set(); dislikedByBrief.set(briefHash,disliked);
-  aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0;
+  aiDown=false; poolQueue=[]; fetchCount=0; batchIndex=0; window._nlModels=[];
   $('results').innerHTML='';
   showModelTag(null);
   $('rstatus').textContent='Inventing names…';
