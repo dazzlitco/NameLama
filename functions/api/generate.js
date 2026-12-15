@@ -738,7 +738,7 @@ export async function onRequestPost({ request, env }) {
       // R-083: saturated categories (tech/SaaS) always route to Sonnet
       // when available — DeepSeek tech sessions measured 4/24 available
       // with obvious taken coinages vs Sonnet 11/24 in the same run.
-      const briefText0 = ((b.keywords||[]).join(" ") + " " + (b.description||""));
+      const briefText0 = ((Array.isArray(b.keywords)?b.keywords:[b.keywords||""]).join(" ") + " " + (b.description||""));
       if (SATURATED_RE.test(briefText0)) {
         const sonnet = pool.find(e => /claude-sonnet/.test(e.model));
         if (sonnet) picked = sonnet;
