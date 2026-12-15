@@ -1155,7 +1155,7 @@ export async function onRequestPost({ request, env }) {
     try {
       const critPool = [...candidates].filter(c=>c._status==="avail"&&!c._risk&&!c._negative&&!c._soup&&!c._trunc)
         .sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,30); // R-093 critique ONLY available top-30, never promotes taken
-      if (critPool.length >= 8 && Date.now() - t0 < 4000) { // R-093 always critique available supply (relevance gate)
+      if (critPool.length >= 8 && Date.now() - t0 < 6000) { // R-093 always critique available supply (generation lands ~5s; 1.5s race keeps reveal gate)
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
@@ -1164,7 +1164,7 @@ export async function onRequestPost({ request, env }) {
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(2000).then(()=>{ throw new Error("critique timeout"); }), // R-093 2s critique race inside reveal gate
+          sleep(1500).then(()=>{ throw new Error("critique timeout"); }), // R-093 1.5s critique race inside reveal gate
         ]);
         let applied = 0;
         for (const s of scores) {
