@@ -203,14 +203,14 @@ async function callCritique(provider, model, brief, attrLines, names) {
   let raw = "";
   if (provider.format === "anthropic") {
     const res = await fetch(provider.url, { method:"POST", signal, headers:{ "Content-Type":"application/json", "x-api-key":provider.key, "anthropic-version":"2023-06-01" },
-      body: JSON.stringify({ model, max_tokens:450, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
+      body: JSON.stringify({ model, max_tokens:260, temperature:0.2, system, messages:[{role:"user",content:prompt}] }) });
     if (!res.ok) throw new Error("critique " + res.status);
     const data = await res.json();
     raw = (data.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("");
   } else {
     const headers = { "Content-Type":"application/json", Authorization:`Bearer ${provider.key}` };
     if (provider.name === "openrouter") headers["X-Title"] = "NameLama";
-    const payload = { model, temperature:0.2, max_tokens:450, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
+    const payload = { model, temperature:0.2, max_tokens:260, messages:[{role:"system",content:system},{role:"user",content:prompt}] };
     if (provider.name === "openrouter") payload.reasoning = { effort:"low", exclude:true };
     const res = await fetch(provider.url, { method:"POST", signal, headers, body: JSON.stringify(payload) });
     if (!res.ok) throw new Error("critique " + res.status);
@@ -861,60 +861,67 @@ export async function onRequestPost({ request, env }) {
       phrase: "STYLE CONTRACT (strict): two or three separate real words, attribute-mapped.",
       auto: "STYLE CONTRACT: mostly short coined brandables; any evocative/compound names must be tone-matched to the attributes.",
     }[b.style] || "";
-    const attrSection = attrs.lines.length ? `BRIEF ATTRIBUTES (extracted — every name must visibly map to at least one attribute, and none may contradict one):\n- ${attrs.groups.map(gr=>gr.line+(gr.second?"  [SECOND-CLAUSE — the part of the brief most often dropped; weight it heavily]":"")).join("\n- ")}\nATTRIBUTE CHECKLIST (strict): across your whole list, EVERY attribute above must be visibly covered by at least 4 names, and at least a third of your list must carry a SECOND-CLAUSE attribute — including in your top 10 (bright smiles, AI/automation, small-business, young professionals, timeless, warm/welcoming, celebration) that are easy to drop. A list that only repeats the category noun is a failure. Before replying, check each attribute off; if one is uncovered, replace your weakest names with names carrying it.` : "";
+    const attrSection = attrs.lines.length ? `ATTRIBUTES (each name maps to ≥1, none contradicts): ${attrs.groups.map(gr=>gr.line+(gr.second?" [SECOND-CLAUSE: weight heavily]":"")).join("; ")}. Cover EVERY attribute ≥3 names; ≥1/3 of list and top-10 carry a second-clause attribute.` : "";
     const avoid = new Set([...avoidArr, ...likedArr].map(s => String(s).toLowerCase()));
+    // R-089 brief cache: identical first-batch briefs (no liked/avoid)
+    // served from Cloudflare Cache for 5 min — repeat/testing traffic
+    // costs $0. Availability may be up to 5 min stale; frontend RDAP
+    // resolution still re-checks unknowns before reveal.
+    let cacheKey = null;
+    if (batchIndex === 0 && count === 24 && !likedArr.length && !avoidArr.length && typeof caches !== "undefined") {
+      try {
+        const raw = JSON.stringify([keywords.toLowerCase(), (b.description||"").trim().toLowerCase(), b.style||"auto", b.randomness||"medium", b.maxLength||0, excl]);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+        const hex = [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+        cacheKey = new Request("https://cache.namelama.invalid/generate/" + hex);
+        const hit = await caches.default.match(cacheKey);
+        if (hit) { const j = await hit.json(); j.diag = { ...(j.diag||{}), cached: true }; return Response.json(j); }
+      } catch (e) { cacheKey = null; }
+    }
 
     // Parallel fan-out with a soft deadline: smaller concurrent asks finish
     // far sooner than one giant call, and we never wait for the slowest
     // straggler once a usable pool has landed. Pool capped so model calls
     // + RDAP checks stay inside the subrequest budget.
-    const calls = count <= 12 ? 2 : 3; // R-086 3 calls: 4th call bought supply with 15-30s reveal; frontend top-up covers shortfall
+    const calls = 2; // R-089 cost reset: 2 calls/fetch (was 3); prompt trim + avail-first pool selection carry quality
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
-    const poolTarget = count <= 12 ? 44 : (lowSupply ? 90 : 72); // R-086 smaller pool, faster calls
+    const poolTarget = count <= 12 ? 36 : (lowSupply ? 64 : 56); // R-089 smaller pool, fewer output tokens
     const perCall = Math.ceil(poolTarget / calls);
-    const maxTokens = perCall * 45 + 500; // R-080: reasoning models need headroom or content returns empty
+    const maxTokens = perCall * 28 + 350; // R-089 reasoning headroom kept, output budget cut
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
+    // R-089 cost reset: concise prompt (~half the input tokens of R-088).
+    // Every rule that measurably mattered is kept in short form; the
+    // deterministic gates/ranking downstream enforce the long lists.
     const promptFor = i => [
-      `Generate ${perCall} business name ideas.`,
+      `Generate ${perCall} business names, best-fit first.`,
       keywords ? `Keywords: ${keywords}.` : "",
       b.description ? `Business: ${b.description}` : "",
-      `Style: ${style}.`,
-      STYLE_CONTRACT,
+      `Style: ${style}. ${STYLE_CONTRACT}`,
       attrSection,
       randomness,
       SATURATED_RE.test(keywords + " " + (b.description || "")) && b.style !== "phrase" ? SATURATED_ANGLES[(i + batchIndex) % SATURATED_ANGLES.length] : angleFor(b.style, i + batchIndex),
-      b.maxLength ? `Each name must be at most ${b.maxLength} letters (excluding spaces).` : "Prefer names of 5-10 letters.",
-      excl.length ? `Never use these words, prefixes or suffixes: ${excl.join(", ")}.` : "",
-      likedArr.length ? `The user liked these names — generate more in a similar spirit, but not copies: ${likedArr.slice(0, 24).join(", ")}.` : "",
+      b.maxLength ? `Max ${b.maxLength} letters each.` : "Prefer 6-11 letters.",
+      excl.length ? `Never use: ${excl.join(", ")}.` : "",
+      likedArr.length ? `Liked (similar spirit, no copies): ${likedArr.slice(0, 12).join(", ")}.` : "",
       avoid.size ? avoidPrompt(avoid) : "",
-      `BRIEF ISOLATION: invent ONLY for the business described above. Never import vocabulary from other industries (no coffee/brew/bean roots unless this is a coffee business, no dental roots unless dental, no bakery roots unless bakery) — cross-industry names are failures however catchy.`,
-      `THE BRIEF IS EVERYTHING: every name must visibly connect to this business — its keywords${b.description ? ", its description above (weight it heavily)" : ""}, its industry, or the feeling its customer wants. Apply this test to each name before including it: could this name equally suit an unrelated business? If yes, discard it and invent a better-fitting one. A customer hearing the name should sense what the business is or how it feels.`,
-      `HOW TO COIN: build invented names from meaningful parts — blend, truncate or echo real words from the brief's world (the way Spotify echoes "spot/identify", Zillow echoes "zillion/pillow", Kodak is short and snap-happy). Every coined name must be pronounceable on first reading and spellable after hearing it once. BANNED: random letter combinations, unpronounceable consonant clusters, names with no discernible link to the brief, keyword-plus-generic-suffix builds (keyword+hub, +ly, +nest, +pro, +go, +up, +labs, +flow, +wave, +sync, +base, +spot, +loop, +forge), and obvious dictionary compounds.`,
-      `Domain availability matters, but never at the cost of fit: the winning name is available AND unmistakably for this business. Plain descriptive constructions are almost always already registered. Unless the style is Short phrase or Real words, at least two thirds of your names must NOT be plain dictionary compounds: use a distinctive twist rooted in the brief — compress or truncate a brief root, overlap syllables, respell readably, borrow a real foreign/industry root, or fuse the root with an unexpected attribute-mapped element. If a name is just two common English words, or a keyword plus a common ending, assume it is taken and replace it. Meaningless letter-soup is banned however available it might be.`,
-      `BANNED COMMON ENDINGS (usually taken, always forgettable): -way, -lane, -path, -hub, -lab, -flow, -wise, -nest, -haven, -ly, -fy, -ify, -go, -up, -pro, -base, -spot, -loop, -forge, -wave, -sync, -grid, -port, -deck, -ster, -ora, -iva, -zen, -via, -ton, -lix, -ex, -ix, -ia, -io, -ai, -eo, -vo, -ro, -lo, -za. Find a second element with actual meaning instead.`,
-      `BANNED CONSTRUCTIONS: do not tack fashionable invented endings onto a root — no -ara, -arae, -ova, -aze, -aza, -gine, -vae, -alis, -lora or -ique endings (Bookara, Readova, Voltaze style). Every ending must be a real word part or a natural sound a founder would choose on purpose.`,
-      `SEMANTIC SAFETY (strict): never use morphemes with negative connotations — carrion, carcass, corpse, decay, rotten, pain, ache, hurt, sore, tumor or -oma endings (Brightoma pattern), disease, plague, death, gore, wound, or religious-identity terms (gentile pattern). A name that sounds like illness, death or suffering is a failure however clever. Premium briefs: never blank, plain, mute, dull, cheap, basic or generic — anti-premium words contradict the brief. SEMANTIC DRIP: no roster (team-list), crusty (stale/dirty), kettle (unless tea/kettle brief) or sycophant-flattery echoes — everyday meanings that undercut the brief are failures.`,
-      `TRADEMARK SAFETY: never use one-letter or phonetic soundalikes of famous brands (Tendesk for Zendesk pattern). Never evoke famous brands, magazines, characters or franchises — nothing resembling Google, Nestlé, Vogue, Pokémon names, Disney, Nike, Kindle, Callaway, Tassimo, Dentium, Ansibly, Ovenly, Cinnabon, Panera, Chipotle, Crumbl, Levain, Gucci, Zara, Vestiaire or similar, and no name containing a famous-brand word as a substring (Kindlereply, Callaway-style builds are failures). No coined -gle endings. If a name sounds like an existing famous brand, discard it.`,
-      `SPELLING AND SOUND: every name must read cleanly aloud with no spelling stumble — no double-vowel-plus-e endings (Softoothe pattern), no dropped letters (Fulcloth pattern), no awkward respellings a customer would misread (Ansawell pattern). Banned fashionable endings: -oro, -aire, -voir, -lume.`,
-      batchIndex >= 1 ? `LATER BATCH (batch ${batchIndex + 1} — strict): earlier batches already showed the obvious names. This batch must steer to DISTINCTIVE coinages and unexpected fusions: NO plain dictionary words, NO trade terms standing alone, NO descriptive pairs — those are registered filler. At least 80% coined or coined-twist names, 7-12 letters, uncommon letter combinations, still attribute-mapped. If a name could be a dictionary entry, discard it.` : "",
-      /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `GENDER-NEUTRAL GUARD: this clothing brief does not specify menswear or womenswear — keep names gender-neutral and young-professional/timeless in feel; no suiting-shop or menswear-coded vocabulary.` : "",
-      attrs.natureBrief ? "" : `NATURE-TEMPLATE BAN: do not use Ember, Cove, Dew, Lark, Meadow, Nest, Aura, Hush, Fern, Willow, Grove, Haven, Harbor, Summit, Breeze, Bloom or similar nature-template words — this brief is not about nature, and those names fit any business, which is a failure. At most one name in the whole list may contain any such word.`,
-      attrs.celebrationBrief ? "" : `CELEBRATION-DRIFT BAN: this brief is NOT about celebration — no fete, hurrah, jubil-, merry, fiesta, gala, confetti or toast morphemes (Replyfete/Hurrahdesk/Jubilassist are failures). Carry the brief's actual attributes instead.`,
+      `FIT FIRST: every name must visibly map to this brief (keywords, description, audience, tone, customer feeling) — if it could suit an unrelated business, discard it. Only this industry's vocabulary; no cross-industry roots. Weight the description and its second clause heavily.`,
+      `COIN FROM REAL MORPHEMES: blend/truncate/echo meaningful brief words (Spotify, Zillow pattern). Say-it-once test: pronounceable first reading, spellable after one hearing, complete finished word — no random letter soup, no chopped fragments (Clothin/Essent), no spelling stumbles (Softoothe/Fulcloth). Awkward invented suffixes are failures: -ora/-ova/-ia/-vo/-elle/-oro/-aire/-voir/-lume/-ovia/-ara/-ique and keyword+hub/ly/nest/pro/flow/wave/sync/forge builds. Endings must be real word parts or natural sounds.`,
+      `AVAILABILITY WITHOUT LOSING FIT: plain dictionary compounds and obvious short coinages are registered. At least 70% distinctive: 7-11 letters, uncommon letter combination, syllable overlap, readable respelling, foreign/industry root, or unexpected attribute-mapped second element.`,
+      `SAFETY: no negative morphemes (carrion, decay, pain, ache, tumor/-oma, disease, death, gore, gentile; roster/crusty/kettle/sycophant echoes). Premium briefs: no blank/plain/mute/dull/cheap/basic. No famous-brand names, substrings or soundalikes (Kindlereply, Tendesk/Zendesk, Tassimo, Ovenly patterns).`,
+      batchIndex >= 1 ? `LATER BATCH: obvious names already shown — 80% distinctive coinages, no dictionary/descriptive filler, still attribute-mapped.` : "",
+      /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `Clothing: gender-neutral, young-professional/timeless unless brief specifies otherwise.` : "",
+      attrs.natureBrief ? "" : `No nature-template words (Ember/Cove/Dew/Lark/Meadow/Nest/Aura/Hush/Fern/Willow/Grove/Haven/Summit/Breeze/Bloom) — at most one name.`,
+      attrs.celebrationBrief ? "" : `No celebration morphemes (fete/hurrah/jubil/merry/fiesta/gala/confetti/toast).`,
       FEWSHOT[b.style] || FEWSHOT.auto,
-      `PATTERN DIVERSITY (strict): at most 2 names may share the same opening root/prefix — including the same first three letters (no Ans- answer-family x5, no Pale- x3) — and at most 2 the same closing tail; at most 3 names may start with any keyword root (no Dent-/Smil-/Caf-/Brew- hammering) and at most 3 may end with a keyword-derived ending (-dent, -dental, -cafe, -brew). Most names must approach the brief sideways — metaphor, feeling, customer outcome, attribute cues — not by repeating the keyword. At least half the names must NOT start with a keyword root, and at least half must be 7-10 letters with a distinctive twist (syllable overlap, uncommon consonant pairing, foreign/industry root) — obvious root+ending coinages are registered. Every name must open differently in sound.`,
-      `NO TRUNCATED FRAGMENTS: never chop a word's ending off (Clothin, Essent, Cloakd are failures). Every name is a complete, finished word a founder would print on a sign.`,
-      b.description ? `READ THE DESCRIPTION FOR SEMANTICS: extract the audience, tone, values and feeling it implies and let names carry those cues, not just the literal keywords.` : "",
-      b.style === "phrase" ? `PHRASE SHAPE IS MANDATORY: every single name must be exactly two or three separate words (spaces included, ampersand allowed). One fused compound word is a failure for this style.` : "",
-      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED CATEGORY: tech/software names are the most registered namespace on earth. Latin/Greek dictionary coinages (Quantis, Cerebra, Optivis style) and keyword+ify/ix/ai builds are almost always taken. At least 80% of names must be genuinely distinctive inventions: distinctive compressions of the brief's outcome/audience roots with uncommon letter patterns (7-11 letters, single coined word — NOT nature words, NOT two-word compounds) that still sound like a serious company. If it sounds like a 2015 SaaS, discard it. BANNED tech endings: -a, -ora, -ify, -vox, -vix, -ix, -ex, -is, -us, -ica, -ytic, -anta, -elo, -ero and obvious verb+ify builds. Short 5-7 letter coinages in tech are virtually all registered: make at least 80% of names 8-12 letters, coined from outcome roots (resolve/answer/relief/assist) with an uncommon twist. REQUIRED SECOND-CLAUSE ROOTS: at least a third of names must visibly carry the AI/automation/small-business clause — autom-, agent, synth, cogn, mind, pilot, instant/effortless, or SMB cues (ally, crew, solo, indie, owner, shop) fused distinctively; generic reply/help compounds alone fail the brief. Distinctive length and unusual morpheme blends are how availability happens in this namespace. BANNED FILLER: plain dictionary words, proper first names and plain two-common-word compounds (Concierge, Madeline, Easeful, Respite, CalmSupport pattern) — registered, unownable, instant failures. Every name must be a coined invention a trademark search could clear.` : "",
-      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE NAMESPACE IS SATURATED: Brew-/Bean-/Caf-/Roast- + common ending builds are registered. At least 70% must use distinctive compressions or unexpected second elements (8-12 letters), sideways warmth/pastry/ritual cues, uncommon letter combinations — obvious coffee compounds will be taken. BANNED Italianate suffix soup (-ina, -etta, -etto, -olo, -ola, -aro, -ello endings: Torrefina/Doppiolo/Cremolo pattern) unless the brief is Italian — use sideways English warmth/ritual/pastry fusions with uncommon second elements instead.` : "",
-      `DISTINCTIVENESS FOR AVAILABILITY (all categories): at least 70% of names should be 7-11 letters with an uncommon letter combination or an unexpected second element. Obvious short coinages and plain two-common-word compounds are usually registered — if a name feels like the first idea anyone would have for this brief, replace it with a more distinctive one that still fits.`,
-      b.style === "compound" ? `COMPOUND SHAPE IS MANDATORY: every single name must be exactly one fused word. Plain descriptive pairs (keyword + stations/clinic/shop/planners) are usually taken — fuse in an unexpected second element so the compound is ownable.` : "",
-      `Order your list best-fit first — the names you would pitch to this founder first go at the top.`,
-      `Rules: no hyphens, no numbers, no accented letters. Every name clearly different from the others — no variants of the same root.`,
-      `Reply with ONLY a JSON array of name strings: ["NameOne","NameTwo"]`,
+      `DIVERSITY: max 2 names share an opening root or first-3-letters, max 2 same tail, max 3 start with a keyword root; at least half approach sideways (metaphor/feeling/outcome), not keyword repetition.`,
+      b.style === "phrase" ? `Every name exactly 2-3 separate words.` : "",
+      SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED TECH: 80% distinctive coined single words 8-12 letters from outcome/audience roots with uncommon twists; no dictionary words, proper names, plain compounds, nature words, or -a/-ora/-ify/-vox/-vix/-ix/-ex endings. At least a third must carry AI/automation/SMB cues (autom/agent/synth/cogn/mind/pilot/instant or ally/crew/solo/indie/owner/shop) fused distinctively.` : "",
+      /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE SATURATED: 70% distinctive 8-12 letter compressions/sideways warmth-pastry-ritual fusions; no Italianate suffix soup (-ina/-etta/-olo/-ello) unless Italian brief.` : "",
+      b.style === "compound" ? `Every name exactly one fused word with an unexpected second element.` : "",
+      `No hyphens, numbers or accents. Reply ONLY a JSON array: ["NameOne","NameTwo"]`,
     ].filter(Boolean).join("\n");
 
     // Fan-out per attempt (R-058): all parallel calls use the session's
@@ -946,7 +953,7 @@ export async function onRequestPost({ request, env }) {
         const okCount = states.filter(s => s.ok).length;
         const attemptElapsed = Date.now() - attemptStart;
         if (done.length === calls) break;
-        if (okCount >= 3) break; // R-086 all landed: go
+        if (okCount >= calls) break;
         if (okCount >= 2 && attemptElapsed >= 2200) break; // R-086 two batches = usable pool; do not wait for straggler
         if (okCount >= 1 && attemptElapsed >= 4500) break;  // one good batch beats a long wait
         if (okCount === 0 && a < attempts.length - 1 && attemptElapsed >= 9000) break; // dead model -> fallback
@@ -1052,17 +1059,17 @@ export async function onRequestPost({ request, env }) {
     // Latency guard 7s race; any failure keeps heuristic ranking.
     diag.critique = { attempted: false, ok: false };
     try {
-      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,18); // R-086 top18: critique off critical path
-      if (critPool.length >= 8 && Date.now() - t0 < 3500) { // R-086 skip critique when generation already slow
+      const critPool = [...candidates].sort((x,z)=>tieredScore(z)-tieredScore(x)).slice(0,12); // R-089 top12 cheap critique
+      if (critPool.length >= 8 && critPool.filter(c=>c._status==="avail"&&!c._risk&&!c._negative).length < 8 && Date.now() - t0 < 3000) { // R-089 critique only when avail supply weak
         diag.critique.attempted = true;
         const critStart = Date.now();
         const critEntry = (provider.name === "openrouter")
-          ? { provider, model: "anthropic/claude-sonnet-5.5" } : { provider, model };
+          ? { provider, model: "deepseek/deepseek-chat" } : { provider, model }; // R-089 cheap critic
         const scores = await Promise.race([
           callCritique(critEntry.provider, critEntry.model,
             [keywords, b.description||"", "style:"+(b.style||"auto")].filter(Boolean).join(" — "),
             attrs.lines, critPool.map(c=>c.name)),
-          sleep(1800).then(()=>{ throw new Error("critique timeout"); }), // R-086
+          sleep(1500).then(()=>{ throw new Error("critique timeout"); }),
         ]);
         let applied = 0;
         for (const s of scores) {
@@ -1240,10 +1247,12 @@ export async function onRequestPost({ request, env }) {
       critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 96); stats.batchIndex = batchIndex; // back-compat for older frontends
-    const out = candidates.slice(0, 96) // R-085 full pool; frontend resolves all before reveal
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 72) // R-089 full checked pool
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed || c._negative ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [], secondAttrs: c._secondAttrGroups || [] }));
-    return Response.json({ source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, attributeMeta: (attrs.groups||[]).map(gr=>({line:gr.line,second:!!gr.second})), stats, diag }); // R-083/R-087 attribute lines + second-clause meta
+    const payload = { source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, attributeMeta: (attrs.groups||[]).map(gr=>({line:gr.line,second:!!gr.second})), stats, diag };
+    if (cacheKey) { try { await caches.default.put(cacheKey, new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" } })); } catch (e) {} }
+    return Response.json(payload);
   } catch (e) {
     // Never hang, never 1101: clean JSON error, frontend falls back locally.
     return Response.json({ error: "ai provider error" }, { status: 502 });

@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=73"></script>
-<script src="cards.js?v=73"></script>
+<script src="generator.js?v=74"></script>
+<script src="cards.js?v=74"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -881,9 +881,9 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
     const deadline=Date.now()+timeoutMs;
     while(Date.now()<deadline){
       const cleanAvail=poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length;
-      if(cleanAvail>=12)break;
+      if(cleanAvail>=8)break; // R-089 top-up threshold 8
       await Promise.race([work,new Promise(r=>setTimeout(r,200))]);
-      if(poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length>=12)break;
+      if(poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length>=8)break;
       // if all chunks settled, work resolves and loop exits via race below
       const settled=await Promise.race([work.then(()=>true),new Promise(r=>setTimeout(()=>r(false),50))]);
       if(settled)break;
@@ -997,7 +997,7 @@ async function nextBatch(token){
   if(loadingOwner===token)return false;
   loadingOwner=token; fetching=true;
   const isFirst=batchesLoaded===0&&totalShown===0;
-  const availTarget=isFirst?12:8;
+  const availTarget=8; // R-089 cost: top-up only below 8 avail
   const revealStart=Date.now();
   const setLoadStatus=t=>{const el=$('first-load-text');if(el&&isFirst)el.textContent=t;const rs=$('rstatus');if(rs&&isFirst)rs.textContent=t;};
   try{
@@ -1020,7 +1020,7 @@ async function nextBatch(token){
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
-    if(isFirst&&poolAvail()<12&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<6000){ // R-086 reveal <=8s median: extra fetch only when fast so far
+    if(isFirst&&poolAvail()<8&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<6000){ // R-086 reveal <=8s median: extra fetch only when fast so far
       setLoadStatus('Finding more available .com names…');
       await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
