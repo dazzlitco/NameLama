@@ -1,3 +1,8 @@
+## Latest: R-093 structural v2 availability-first (2026-12-15) — see RECORD_REGISTER R-093
+- 4 angle calls (2 Sonnet + 2 DeepSeek volume), pool 128 after latency trim (180 measured tech 7.9s), server RDAP best-43 + frontend whole-pool resolve cap 180, RDAP cache 1h, deterministic brandScore, Sonnet critique available-only top-30, few-shot all 8 styles. Assets ?v=78, commits 01e50b5/a3eb1b3/b514cb4 live both hosts.
+- Mocked pipeline + headless Chromium PASS zero spend. Measured 12 real fetches (cap): simulated first24 avail coffee 14, dental 18, clothing 24, bakery 18, tech unresolved (sandbox domain failures); server 4.8-5.8s. Critique unproven live (0/6 attempted). Cost est ~2.0c/session.
+- NEXT: parent Chrome gate avail>=45 relevance>=4.1 reveal<=8s zero wipe/fallback; fail=stop.
+
 ## Latest: R-092 round 15 real improving append + availability supply (2026-12-15) — see RECORD_REGISTER R-092
 - Chrome r14: wipe/toggle PASS, relevance 9.2/10, avail 33.3% (tech 12.5%), improving added zero 5/5. Fix: rendered avail<10 triggers queue-RDAP resolve + APPEND clean avail to grid, then max ONE top-up fetch (avoid+distinctive) + append; append-only monotonic. Dental low-supply, pool 88, dental/bakery sideways quotas, check-score sideways/second-clause/distinctive; -isma/-quell + Unbusyd misspelling gates server+frontend. Assets ?v=77, code 4fbcbbd live verified.
 - TEST headless mocked PASS: 24 (6 avail) -> improving -> 28 (10 avail), awkward queue names not appended, originals survive. MEASURED 6 attempts cap: sandbox 403/truncation, no usable numbers claimed. Next: parent Chrome single-pass verdict.
