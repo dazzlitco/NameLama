@@ -472,6 +472,7 @@ function fitScore(c, words, styleKey, attrs) {
   if (COMMON_WORDS.has(s)) score -= 8;
   if (dictionaryTrap(s, styleKey)) score -= 18; // R-081 plain dictionary/trade term
   if (/(oo[a-z]e|fulcloth|ansawell|sawell|fulfil[^l]|welcom[^e])/.test(s)) score -= 14; // spelling stumbles Softoothe/Fulcloth/Ansawell (R-081)
+  if (/[bcdfghjklmnpqrstvwxz]y[bcdfghjklmnpqrstvwxz]$/.test(s) || /(isma|ismo|quell)$/.test(s)) score -= 18; // R-092 dropped-vowel misspelling (Unbusyd) + awkward suffix, however available
   if (/(.)\1[a-z]e$/.test(s) && !/(coffee|toffee|giraffe|committee|employee|referee|degree|agree|free|tree|see|bee|fee|knee|three|flee|glee|spree|twee|dundee|yankee|marquee|settee|soiree|entree|puree|fiancee|negligee|protegee|divorcee|matinee|jubilee|corvee|levee|razee|fusee|topee|rupee|warranty|guarantee)$/.test(s)) score -= 8;
   // Attribute-cue credit (R-078): names carrying brief-attribute cues
   // (gentle, premium, artisan, SMB-ally...) score as fit.
@@ -528,7 +529,7 @@ const GENERIC_TAIL = /(care|hub|stations?|planners?|clinic|center|centre|shop|st
 // name is a recognisable natural word or the ending is part of a brief
 // word itself. Penalty is large enough that soup never beats clean names
 // when alternatives exist.
-const SOUP_ENDINGS = ["ovia", "arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less", "oro", "aire", "voir", "lume"]; // R-081: -oro/-aire/-voir/-lume
+const SOUP_ENDINGS = ["ovia", "arae", "ara", "ova", "aze", "aza", "gine", "vae", "alis", "lora", "ique", "ora", "vivo", "vo", "ure", "ia", "elle", "ette", "vox", "vix", "ify", "va", "xa", "ixo", "less", "oro", "aire", "voir", "lume", "isma", "ismo", "quell"]; // R-081/R-092 awkward suffix caps (-isma/-quell, Chrome r14)
 const SOUP_NATURAL = new Set([
   "sahara", "mascara", "camera", "nova", "supernova", "casanova", "volume", "perfume", "resume", "millionaire", "billionaire", "solitaire", "questionnaire", "reservoir", "repertoire", "abattoir", "boudoir", "toro", "moro", "coro",
   "blaze", "glaze", "engine", "imagine", "larvae", "flora",
@@ -559,6 +560,7 @@ function soupPenalty(clean, words) {
   // R-082: -ovia/-ova/-ia stacking (Replyovia, Assistia pattern) and
   // double fashionable endings are soup however available.
   if (/(ovia|ova|avia|evia|ivia)$/.test(clean) && clean.length > 6) return 35;
+  if (/(isma|ismo|quell)$/.test(clean) && clean.length > 6) return 35; // R-092 awkward suffix cap
   if (/ia$/.test(clean) && /(t|v|s|z|c)ia$/.test(clean) && clean.length > 7 && !/(magnolia|victoria|gloria|euphoria|utopia|silhouette)$/.test(clean)) return 28;
   for (const ending of SOUP_ENDINGS) {
     if (!clean.endsWith(ending) || clean.length <= ending.length + 2) continue;
@@ -892,8 +894,8 @@ export async function onRequestPost({ request, env }) {
     // Oversample (R-057): a bigger pool checked deeper is how the first
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
-    const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
-    const poolTarget = count <= 12 ? 40 : (lowSupply ? 80 : 64); // R-090 supply restore: 2 calls x 40/32 names (was 64/56 pool r12, tech 0/24)
+    const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant|dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()); // R-092 dental joins low-supply
+    const poolTarget = count <= 12 ? 40 : (lowSupply ? 88 : 64); // R-092 low-supply pool 88 (2x44) tech/coffee/dental/bakery avail supply
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 28 + 350; // R-089 reasoning headroom kept, output budget cut
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -913,7 +915,7 @@ export async function onRequestPost({ request, env }) {
       likedArr.length ? `Liked (similar spirit, no copies): ${likedArr.slice(0, 12).join(", ")}.` : "",
       avoid.size ? avoidPrompt(avoid) : "",
       `FIT FIRST: every name must visibly map to this brief (keywords, description, audience, tone, customer feeling) — if it could suit an unrelated business, discard it. Only this industry's vocabulary; no cross-industry roots. Weight the description and its second clause heavily.`,
-      `COIN FROM REAL MORPHEMES: blend/truncate/echo meaningful brief words (Spotify, Zillow pattern). Say-it-once test: pronounceable first reading, spellable after one hearing, complete finished word — no random letter soup, no chopped fragments (Clothin/Essent), no spelling stumbles (Softoothe/Fulcloth). Awkward invented suffixes are failures: -ora/-ova/-ia/-vo/-elle/-oro/-aire/-voir/-lume/-ovia/-ara/-ique and keyword+hub/ly/nest/pro/flow/wave/sync/forge builds. Endings must be real word parts or natural sounds.`,
+      `COIN FROM REAL MORPHEMES: blend/truncate/echo meaningful brief words (Spotify, Zillow pattern). Say-it-once test: pronounceable first reading, spellable after one hearing, complete finished word — no random letter soup, no chopped fragments (Clothin/Essent), no spelling stumbles (Softoothe/Fulcloth). Awkward invented suffixes are failures: -ora/-ova/-ia/-vo/-elle/-oro/-aire/-voir/-lume/-ovia/-ara/-ique/-isma/-ismo/-quell and dropped-vowel respellings (Unbusyd pattern) and keyword+hub/ly/nest/pro/flow/wave/sync/forge builds. Endings must be real word parts or natural sounds.`,
       `AVAILABILITY WITHOUT LOSING FIT: plain dictionary compounds and obvious short coinages are registered. At least 70% distinctive: 7-11 letters, uncommon letter combination, syllable overlap, readable respelling, foreign/industry root, or unexpected attribute-mapped second element.`,
       `SAFETY: no negative morphemes (crematory/cremation, funeral, mortuary, carrion, decay, pain, ache, tumor/-oma, disease, death, gore, gentile; roster/crusty/kettle/sycophant echoes). Premium briefs: no blank/plain/mute/dull/cheap/basic. No famous-brand names, substrings or soundalikes (Kindlereply, Tendesk/Zendesk, Tassimo, Ovenly patterns).`,
       batchIndex >= 1 ? `LATER BATCH: obvious names already shown — 80% distinctive coinages, no dictionary/descriptive filler, still attribute-mapped.` : "",
@@ -924,6 +926,8 @@ export async function onRequestPost({ request, env }) {
       `DIVERSITY: max 2 names share an opening root or first-3-letters, max 2 same tail, max 3 start with a keyword root; at least half approach sideways (metaphor/feeling/outcome), not keyword repetition.`,
       b.style === "phrase" ? `Every name exactly 2-3 separate words.` : "",
       SATURATED_RE.test(keywords + " " + (b.description || "")) ? `SATURATED TECH: 80% distinctive coined single words 8-12 letters from outcome/audience roots with uncommon twists; no dictionary words, proper names, plain compounds, nature words, or -a/-ora/-ify/-vox/-vix/-ix/-ex endings. At least half must NOT start with help/answer/reply/support/resolv/assist/chat/desk (registered namespace) — approach sideways via outcome, relief, delegation, calm, done-for-you or owner/crew roots. At least a third must carry AI/automation/SMB cues (autom/agent/synth/cogn/mind/pilot/instant or ally/crew/solo/indie/owner/shop) fused distinctively.` : "",
+      /dental|dentist|orthodont/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `DENTAL SATURATED: 70% distinctive 8-12 letter sideways coinages; at least half must NOT start with dent/tooth/teeth/smile/bright/gentle/calm/soft (registered namespace) — approach via enamel/pearl/lumen/ease/confidence/ritual roots fused sideways, still clearly dental. No -dent suffix farming (max 3).` : "",
+      /bakery|baker|patisserie/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `BAKERY SATURATED: 70% distinctive 8-12 letter sideways coinages; at least half must NOT start with bake/crumb/crust/cake/sweet/sugar/golden (registered namespace) — approach via hearth/knead/rise/morning/celebration/handmade roots fused sideways, still clearly bakery. No -bake suffix farming (max 3).` : "",
       /coffee|cafe|café|espresso/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `COFFEE SATURATED: 70% distinctive 8-12 letter compressions/sideways warmth-pastry-ritual fusions; at least half must NOT start with brew/bean/caf/roast/cup/espresso (registered namespace) — use ritual, morning, neighbourhood, pastry, warmth and gathering roots fused sideways. No Italianate suffix soup (-ina/-etta/-olo/-ello) unless Italian brief.` : "",
       b.style === "compound" ? `Every name exactly one fused word with an unexpected second element.` : "",
       `No hyphens, numbers or accents. Reply ONLY a JSON array: ["NameOne","NameTwo"]`,
@@ -1048,6 +1052,9 @@ export async function onRequestPost({ request, env }) {
         + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-084 spend checks on distinctive supply
         + (lowSupply && c._plainCompound ? -18 : 0) // R-091 plain compounds rarely available in coffee/tech
         + (lowSupply && !c._plainCompound && !literal && c._clean.length >= 8 ? 5 : 0) // R-091 sideways distinctive supply earns checks
+        + (lowSupply && !kwRootHit && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-092 sideways quota earns RDAP checks
+        + ((c._secondAttrGroups||[]).length ? 4 : 0) // R-092 second-clause supply checked first
+        + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 && /[zqxvj]/.test(c._clean) ? 3 : 0) // R-092 distinctive letter combination
         + (/[zqxvj]/.test(c._clean) ? 2 : 0);
     });
     const checkOrder = greedyOrder(candidates, c => c._checkScore);

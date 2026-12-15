@@ -4,7 +4,7 @@
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-F5JHV3Q32R"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-F5JHV3Q32R');</script>
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=76"></head>
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png"><link rel="apple-touch-icon" href="/favicon.png"><link rel="stylesheet" href="styles.css?v=77"></head>
 <body>
 <header><div class="nav"><a class="logo" href="index.html" aria-label="NameLama home"><img class="logo-img" src="/brand/logo" alt="NameLama" width="660" height="123"></a>
 <nav class="app-nav"><span class="app-home"><a href="index.html">Home</a> &nbsp;·&nbsp; </span><a href="#saved" onclick="showSaved();return false">Saved names</a> &nbsp;·&nbsp; <a href="domain-search.html">Domain search</a></nav></div></header>
@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=76"></script>
-<script src="cards.js?v=76"></script>
+<script src="generator.js?v=77"></script>
+<script src="cards.js?v=77"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -489,7 +489,7 @@ async function fetchBatch(token){
   }finally{clearTimeout(timer);if(activeFetchController===ctl)activeFetchController=null;}
 }
 const GENERIC=new Set(['app','web','pro','hub','lab','labs','go','my','get','try','use','ren','ai','io','hq','ly','fy','name','brand','shop','store','online','site','tech','soft','cloud','data','media','group','world','best','top','one','all','new','free','easy','fast','smart']);
-const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique|vox|vix|ify|oro|aire|voir|lume)$/; // R-081
+const SOUP_END=/(ara|ova|aze|gine|vae|alis|lora|ique|vox|vix|ify|oro|aire|voir|lume|isma|ismo|quell)$/; // R-081/R-092 awkward suffix caps (-isma/-quell)
 const TRUNC_END=/(shp|chp|br|cr|dr|fr|gr|pr|tr|bl|cl|fl|gl|pl|ae|ai|ei|oi|ift|istil|yte|vish|vanta|essent|nye)$/;
 const TEMPLATE_FE=['ember','cove','dew','lark','meadow','nest','aura','hush','fern','willow','grove','haven','harbor','summit','breeze','bloom','cedar','trail','vine','plume','loom','weave','thread'];
 function qualityOk(name,kws,maxlen,allowSoup){
@@ -620,6 +620,7 @@ function tierOf(n){
   if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 4;
   // R-086 semantic negative + anti-premium mirror (StillCarrion/Painrise/Brightoma)
   if(/(crematory|cremation|cremat|funeral|mortuary|undertaker|embalm|casket|coffin|graveyard|cemetery|burial|carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|gore|wound|ache|hurt|pain)/.test(clean)||(/oma$/.test(clean) /* R-090 crematory class */&&!/(aroma|diploma)$/.test(clean)))return 4;
+  if(/(isma|ismo|quell)$/.test(clean)||/[bcdfghjklmnpqrstvwxz]y[bcdfghjklmnpqrstvwxz]$/.test(clean))return 4; // R-092 awkward suffix/misspelling (Unbusyd class) never leads, however available
   if(/sycophan|roster|crusty/.test(clean)||(/kettle/.test(clean)&&!/kettle|tea/.test((keywords().join(' ')+' '+$('desc').value).toLowerCase())))return 4; // R-087 semantic drip mirror
   try{const brief=(keywords().join(' ')+' '+$('desc').value).toLowerCase();
     if(/premium|luxury|luxe|upscale/.test(brief)&&/(blank|plain|mute|dull|cheap|basic|generic|ordinary|drab|frumpy|thrift|budget|discount)/.test(clean))return 4;}catch(e){}
@@ -850,7 +851,7 @@ async function revealTranche(token,limit,knownOnly,countBatch){
    (RDAP only, no AI cost) before spending another generation fetch.
    Half the returned pool is unchecked (RDAP subrequest cap); those
    unknowns hide available names the guarantee needs, especially tech. */
-async function resolvePoolUnknowns(token,cap,timeoutMs){
+async function resolvePoolUnknowns(token,cap,timeoutMs,needAvail){ // R-092 needAvail: queue avail needed before stopping early
   // R-085: resolve the ENTIRE returned pool before first reveal —
   // round 8 stranded 77% of availables beyond first-24 because only a
   // fit-filtered subset was resolved inside a 1.6s cap.
@@ -881,9 +882,9 @@ async function resolvePoolUnknowns(token,cap,timeoutMs){
     const deadline=Date.now()+timeoutMs;
     while(Date.now()<deadline){
       const cleanAvail=poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length;
-      if(cleanAvail>=8)break; // R-089 top-up threshold 8
+      if(cleanAvail>=(needAvail||8))break; // R-092 improving waits for enough queue avail to append
       await Promise.race([work,new Promise(r=>setTimeout(r,200))]);
-      if(poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length>=8)break;
+      if(poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk&&tierOf(n)<=2).length>=(needAvail||8))break;
       // if all chunks settled, work resolves and loop exits via race below
       const settled=await Promise.race([work.then(()=>true),new Promise(r=>setTimeout(()=>r(false),50))]);
       if(settled)break;
@@ -967,32 +968,69 @@ async function aiRescue(token,manual){
   syncAiBusy();updateStatusLine();syncMoreBtn();
   if(view==='results')showMoreRow();
 }
+/* R-092 REAL IMPROVING PASS: Chrome r14 improving added zero in 5/5
+   because it only filled the UNREVEALED queue. Now: if rendered
+   available < target (10), first resolve queued unknowns (RDAP, no AI
+   cost) and APPEND clean available names to the visible grid; only
+   then spend ONE top-up fetch (avoid=seen+disliked, later-batch
+   distinctive prompt), resolve, and append again. Append-only:
+   rendered cards are never removed, count is monotonic. */
+function appendAvailable(token,target){
+  if(token!==genToken||cancelledTokens.has(token)||view!=='results')return 0;
+  syncCountsFromDom();
+  const need=target-availShown;
+  if(need<=0)return 0;
+  const kws=keywords(), maxlen=+$('maxlen').value;
+  const cands=dedupeExactList(poolQueue.filter(n=>n&&n.name&&n.domainStatus==='avail'
+    &&!n.soup&&!n.risk&&tierOf(n)<=2&&qualityOk(String(n.name),kws,maxlen,true)
+    &&!seen.has(cleanOf(n.name))&&!disliked.has(cleanOf(n.name))&&!renderedSet.has(cleanOf(n.name))))
+    .sort((a,b)=>orderScore(b)-orderScore(a));
+  const picked=[];
+  for(const n of cands){
+    if(picked.length>=need)break;
+    if(picked.some(m=>nearDupeFE(cleanOf(m.name),cleanOf(n.name))))continue;
+    picked.push(n);
+  }
+  if(!picked.length)return 0;
+  const pickedSet=new Set(picked);
+  poolQueue=poolQueue.filter(n=>!pickedSet.has(n));
+  picked.forEach(n=>seen.add(cleanOf(n.name)));
+  const before=totalShown;
+  renderBatch(picked); // appends after existing cards, never clears
+  syncCountsFromDom(); updateStatusLine();
+  if($('more-row').classList.contains('on'))showMoreRow();
+  return totalShown-before;
+}
 async function backgroundImprove(token,availTarget){
   if(improving)return;
+  availTarget=availTarget||10; // R-092 target 10 rendered available
   setImproving(true);
   try{
-    for(let i=0;i<2;i++){
-      if(token!==genToken||cancelledTokens.has(token))break;
-      const preview=selectTranche(BATCH);
-      if(preview.length>=BATCH&&preview.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
-      if(fetchCount>=MAX_FETCHES)break;
-      await resolvePoolUnknowns(token,120,1200); // R-090 latency box
-      const pv=selectTranche(BATCH);
-      if(pv.length>=BATCH&&pv.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
-      const added=await fetchAndMerge(token);
-      await resolvePoolUnknowns(token,120,1200); // R-090 latency box
-      if(!added)break;
-    }
-  }catch(e){/* queue keeps whatever landed */}
+    syncCountsFromDom();
+    if(availShown>=availTarget)return;
+    // 1) Free supply first: resolve queued unknowns, append avail.
+    await resolvePoolUnknowns(token,120,4000,availTarget-availShown);
+    if(token!==genToken||cancelledTokens.has(token))return;
+    appendAvailable(token,availTarget);
+    syncCountsFromDom();
+    if(availShown>=availTarget)return;
+    // 2) One cost-capped top-up fetch with avoid+distinctive prompt.
+    if(fetchCount>=MAX_FETCHES||aiDown)return;
+    const added=await fetchAndMerge(token);
+    if(token!==genToken||cancelledTokens.has(token))return;
+    await resolvePoolUnknowns(token,120,4000,availTarget-availShown);
+    appendAvailable(token,availTarget);
+    if(!added&&aiDown)scheduleAiRescue(token);
+  }catch(e){/* rendered tranche untouched whatever happens */}
   finally{setImproving(false);syncMoreBtn();
-    if(token===genToken&&totalShown&&view==='results')showMoreRow();}
+    if(token===genToken&&view==='results')showMoreRow();}
 }
 async function nextBatch(token){
   if(cancelledTokens.has(token)||token!==genToken)return false;
   if(loadingOwner===token)return false;
   loadingOwner=token; fetching=true;
   const isFirst=batchesLoaded===0&&totalShown===0;
-  const availTarget=8; // R-089 cost: top-up only below 8 avail
+  const availTarget=10; // R-092 improving target: 10 rendered available (first-reveal extra fetch still <8, latency/cost)
   const revealStart=Date.now();
   const setLoadStatus=t=>{const el=$('first-load-text');if(el&&isFirst)el.textContent=t;const rs=$('rstatus');if(rs&&isFirst)rs.textContent=t;};
   try{
@@ -1055,9 +1093,8 @@ async function nextBatch(token){
       syncAiBusy(); if(aiDown)scheduleAiRescue(token); // R-088
       // Improve unrevealed queue in background; never blocks paint,
       // scroll or Generate More (fetching flag released in finally).
-      const next=selectTranche(BATCH);
-      if(next.length<BATCH||next.filter(n=>n.domainStatus==='avail').length<availTarget)
-        backgroundImprove(token,availTarget);
+      syncCountsFromDom();
+      if(availShown<availTarget)backgroundImprove(token,availTarget); // R-092 real append, not cosmetic queue fill
     }
     return revealed>0;
   }catch(e){
