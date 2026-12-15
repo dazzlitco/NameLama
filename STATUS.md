@@ -1,3 +1,8 @@
+## Latest: R-094 v2.1 re-rank + pool/check supply (2026-12-15) — see RECORD_REGISTER R-094
+- Chrome gate R-093 FAIL avail (reveal 30.8%, final 38.1% vs >=45%; relevance 4.40 PASS, zero wipe/fallback PASS): improving appended avail at 25+, never re-ranked. Fix: resortAllAvailFirst (avail into first tranche/top, placeholder-anchor, count monotonic, saved/liked pinned), improving target 12 + up to 2 top-up fetches, reveal resolve box 2.6s, distinctive-first RDAP check order, clothing low-supply + saturated prompt, tech generic check-score demotion. Assets ?v=79, code b1b2d05 live both hosts.
+- TEST DOM-shim resort PASS (first24 avail 12, top10 9, pin preserved, count 32). MEASURED 8-fetch cap: bakery simFirst24 18, coffee 13, clothing 16, tech 1 (poolAvail 1/37, weakest), dental truncated unmeasured; lat 3.7-4.4s, Sonnet no fallback.
+- NEXT: parent Chrome re-gate avail>=45 relevance>=4.1 reveal<=8s zero wipe/fallback; fail=stop.
+
 ## Latest: R-093 structural v2 availability-first (2026-12-15) — see RECORD_REGISTER R-093
 - 4 angle calls (2 Sonnet + 2 DeepSeek volume), pool 128 after latency trim (180 measured tech 7.9s), server RDAP best-43 + frontend whole-pool resolve cap 180, RDAP cache 1h, deterministic brandScore, Sonnet critique available-only top-30, few-shot all 8 styles. Assets ?v=78, commits 01e50b5/a3eb1b3/b514cb4 live both hosts.
 - Mocked pipeline + headless Chromium PASS zero spend. Measured 12 real fetches (cap): simulated first24 avail coffee 14, dental 18, clothing 24, bakery 18, tech unresolved (sandbox domain failures); server 4.8-5.8s. Critique unproven live (0/6 attempted). Cost est ~2.0c/session.
