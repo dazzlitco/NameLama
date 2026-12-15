@@ -207,8 +207,8 @@
   </div></div>
 </footer>
 
-<script src="generator.js?v=74"></script>
-<script src="cards.js?v=74"></script>
+<script src="generator.js?v=75"></script>
+<script src="cards.js?v=75"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -460,7 +460,7 @@ function showModelTag(d){
     el.style.display='';
   }else el.style.display='none';
 }
-const AI_DEADLINE_MS=20000; // hard cap: UI reaches a terminal state regardless
+const AI_DEADLINE_MS=12000; // R-090 reveal <=10s target: server soft deadlines land far sooner // hard cap: UI reaches a terminal state regardless
 async function fetchBatch(token){
   if(cancelledTokens.has(token))throw new Error('cancelled');
   const ctl=new AbortController();
@@ -619,7 +619,7 @@ function tierOf(n){
   const clean=cleanOf(n.name);
   if(n.soup||n.risk||TRUNC_END.test(clean)||SOUP_END.test(clean))return 4;
   // R-086 semantic negative + anti-premium mirror (StillCarrion/Painrise/Brightoma)
-  if(/(carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|gore|wound|ache|hurt|pain)/.test(clean)||(/oma$/.test(clean)&&!/(aroma|diploma)$/.test(clean)))return 4;
+  if(/(crematory|cremation|cremat|funeral|mortuary|undertaker|embalm|casket|coffin|graveyard|cemetery|burial|carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|gore|wound|ache|hurt|pain)/.test(clean)||(/oma$/.test(clean) /* R-090 crematory class */&&!/(aroma|diploma)$/.test(clean)))return 4;
   if(/sycophan|roster|crusty/.test(clean)||(/kettle/.test(clean)&&!/kettle|tea/.test((keywords().join(' ')+' '+$('desc').value).toLowerCase())))return 4; // R-087 semantic drip mirror
   try{const brief=(keywords().join(' ')+' '+$('desc').value).toLowerCase();
     if(/premium|luxury|luxe|upscale/.test(brief)&&/(blank|plain|mute|dull|cheap|basic|generic|ordinary|drab|frumpy|thrift|budget|discount)/.test(clean))return 4;}catch(e){}
@@ -959,13 +959,25 @@ async function aiRescue(token,manual){
   const fb=[...box.querySelectorAll('.mcard')];
   const fbNames=fb.map(c=>cleanOf((renderedMap.get([...renderedMap.keys()].find(k=>renderedMap.get(k).el===c))||{}).item?.name||''));
   const userKept=[...saved,...liked].some(n=>fbNames.includes(cleanOf(n)));
-  if(!userKept&&batchesLoaded<=1){
-    fb.forEach(c=>c.remove());
-    renderedSet=new Set();renderedMap=new Map();seen=new Set();poolQueue=[];batchesLoaded=0;totalShown=0;availShown=0;unknownShown=0;pendingChecks=new Map();
+  if(!userKept&&batchesLoaded<=1&&fb.length){
+    // R-090 WIPE GUARD (dental tranche wiped to 0 by improving/rescue
+    // pass r12): render the AI replacement FIRST, appended after the
+    // fallback cards; only remove fallback cards once a non-empty,
+    // at-least-half-tranche replacement is actually on screen. Any
+    // failure keeps the old tranche — never an empty grid.
     fallbackShown=false;
     mergePool(names);
-    await resolvePoolUnknowns(token,120,2500);
-    await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH);
+    await resolvePoolUnknowns(token,120,1500);
+    const beforeShown=totalShown;
+    const revealed=await revealTranche(token,BATCH,selectTranche(BATCH,true).length>=BATCH,false);
+    if(revealed>=Math.min(12,BATCH)&&totalShown>beforeShown){
+      const fbKeys=new Set(fbNames.filter(Boolean));
+      fb.forEach(c=>c.remove());
+      fbKeys.forEach(k=>{renderedSet.delete(k);renderedMap.delete(k);seen.delete(k);});
+      batchesLoaded=1;
+      syncCountsFromDom();
+    }
+    // else: keep both — appended AI names improve the set, no wipe.
   }else{
     fallbackShown=false;mergePool(names);backgroundImprove(token,8);
   }
@@ -981,11 +993,11 @@ async function backgroundImprove(token,availTarget){
       const preview=selectTranche(BATCH);
       if(preview.length>=BATCH&&preview.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       if(fetchCount>=MAX_FETCHES)break;
-      await resolvePoolUnknowns(token,120,1800);
+      await resolvePoolUnknowns(token,120,1200); // R-090 latency box
       const pv=selectTranche(BATCH);
       if(pv.length>=BATCH&&pv.filter(n=>n.domainStatus==='avail').length>=availTarget)break;
       const added=await fetchAndMerge(token);
-      await resolvePoolUnknowns(token,120,1800);
+      await resolvePoolUnknowns(token,120,1200); // R-090 latency box
       if(!added)break;
     }
   }catch(e){/* queue keeps whatever landed */}
@@ -1016,16 +1028,16 @@ async function nextBatch(token){
     const poolAvail=()=>poolQueue.filter(n=>n.domainStatus==='avail'&&!n.soup&&!n.risk).length;
     if(preview.filter(n=>n.domainStatus==='avail').length<availTarget||isFirst){
       setLoadStatus('Checking .com availability across the full pool…');
-      await resolvePoolUnknowns(token,120,1800); // R-086
+      await resolvePoolUnknowns(token,120,1200); // R-090 latency box // R-086
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
       preview=selectTranche(BATCH);
     }
-    if(isFirst&&poolAvail()<8&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<6000){ // R-086 reveal <=8s median: extra fetch only when fast so far
+    if(isFirst&&poolAvail()<8&&fetchCount<MAX_FETCHES&&Date.now()-revealStart<3500){ // R-090 extra fetch only if reveal can still land <=10s
       setLoadStatus('Finding more available .com names…');
       await fetchAndMerge(token);
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
-      const left=Math.max(600,10000-(Date.now()-revealStart));
-      await resolvePoolUnknowns(token,120,Math.min(1800,left));
+      const left=Math.max(400,9000-(Date.now()-revealStart));
+      await resolvePoolUnknowns(token,120,Math.min(1200,left));
       preview=selectTranche(BATCH);
     }
     // R-087: resolve the preview's own unknowns, then reveal
@@ -1035,7 +1047,7 @@ async function nextBatch(token){
     preview=selectTranche(BATCH);
     if(preview.some(n=>n.domainStatus!=='avail'&&n.domainStatus!=='taken')){
       setLoadStatus('Confirming .com availability…');
-      await resolveSpecific(token,preview,2500);
+      await resolveSpecific(token,preview,1200); // R-090
       if(token!==genToken||cancelledTokens.has(token))return totalShown>0;
     }
     const knownPreview=selectTranche(BATCH,true);
@@ -1046,10 +1058,10 @@ async function nextBatch(token){
     // remainder) until the tranche is full or fetches are exhausted.
     {
       let guard=0;
-      while(revealed<BATCH&&guard++<3&&fetchCount<MAX_FETCHES&&token===genToken&&!cancelledTokens.has(token)){
+      while(revealed<BATCH&&guard++<3&&fetchCount<MAX_FETCHES&&token===genToken&&!cancelledTokens.has(token)&&Date.now()-revealStart<8000){ // R-090 top-up must not block reveal past ~10s; backgroundImprove fills queue
         setLoadStatus('Finding more names to complete your set…');
         await fetchAndMerge(token);
-        await resolvePoolUnknowns(token,120,1800);
+        await resolvePoolUnknowns(token,120,1200); // R-090 latency box
         const kp=selectTranche(BATCH-revealed,true);
         const more=await revealTranche(token,BATCH-revealed,kp.length>=BATCH-revealed,false);
         if(more<=0)break;
@@ -1121,7 +1133,7 @@ function withScrollAnchor(box,fn){
 }
 function renderBatch(list){
   const box=$('results');
-  if(box.querySelector('.skel-card'))box.innerHTML='';
+  box.querySelectorAll('.skel-card').forEach(el=>el.remove()); // R-090 WIPE GUARD: never innerHTML='' a box that may hold rendered cards
   const created=[];
   list=dedupeExactList(list).filter(item=>!renderedSet.has(cleanOf(item.name)));
   list.forEach((item,i)=>{

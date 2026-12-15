@@ -402,7 +402,7 @@ function dictionaryTrap(clean, styleKey){
 // plain dictionary word, proper name, or plain two-common-word compound
 // is a gate failure, not a candidate.
 const SATURATED_FILLER = new Set(["concierge","madeline","madeleine","easeful","respite","serenity","tranquil","harmony","clarity","summit","beacon","harbor","harbour","haven","meadow","willow","ember","cove","lark","fern","atlas","orbit","nova","pulse","vertex","zenith","apex","onyx","quartz","velvet","marble","copper","silver","golden","crystal","diamond","emerald","ruby","pearl","ivory","amber","coral","jade","opal","flint","slate","granite","valley","canyon","peak","ridge","shore","coast","grove","field","stone","river","ocean","cloud","storm","breeze","flame","spark","glow","bloom","petal","leaf","root","branch","acorn","birch","maple","sage","mint","olive","lemon","peach","plum","berry","honey","sugar","spice","cream","helper","assistant","support","service","services","solution","solutions","system","systems","digital","global","premier","prime","elite","pinnacle","venture","capital","partners","consulting","advisory","management","technologies","technology","software","platform","network","connect","bridge","pathway","gateway","portal","core","edge","point","zone","space","place","works","studio","group","collective","company","enterprise","industries","international","eleanor","isabella","olivia","sophia","ava","mia","amelia","harper","evelyn","abigail","ella","scarlett","grace","chloe","victoria","riley","aria","lily","aubrey","zoey","penelope","hannah","nora","camila","madison","luna","savannah","brooklyn","bella","claire","skylar","lucy","paisley","everly","anna","caroline","nova","emilia","stella","maya","valentina","isla","eliana","quinn","nevaeh","ivy","sadie","piper","ruby","serenity","autumn","adeline","hailey","gianna","isabelle","eliana","valeria","kennedy","samantha","maya","willow","kinsley","naomi","aaliyah","elena","sarah","ariana","allison","gabriella","alice","madelyn","cora","ruby","eva","serenity","autumn","adeline","hailey","gianna","valentina","isla","eliana","quinn","nevaeh","ivy","sadie","piper","lydia","alexa","josephine","emery","julia","delilah","arianna","vivian","kaylee","sophie","brielle","madeline","peyton","rylee","clara","hadley","melanie","mackenzie","reagan","adalynn","liliana","aubree","jade","katherine","isabelle","natalia","raelynn","maria","athena","andrea","leilani","jasmine","lyla","margaret","alyssa","aryanna","norah","khloe","kaylee","eden","rose","ailani","lilliana","adelyn","arya","norah","khloe","kaylee","eden","rose"]);
-const PLAIN_WORDS = new Set([...SATURATED_FILLER, ...["message","inbox","mail","send","receive","light","desk","bright","clear","calm","kind","warm","quick","fast","easy","simple","smart","bright","clear","calm","kind","warm","happy","glad","joy","cheer","smile","sunny","fresh","pure","true","real","good","best","great","super","mega","ultra","hyper","meta","omni","poly","micro","macro","nano","tech","soft","ware","data","code","byte","pixel","node","logic","vector","signal","circuit","quantum","cloud","stack","grid","loop","wave","flow","sync","base","spot","forge","path","lane","port","deck","hub","lab","labs","pro","go","up","ly","fy","ify","ster","wise","nest","haven","home","house","room","door","key","lock","shield","guard","safe","secure","trust","honest","loyal","royal","noble","grand","major","minor","alpha","beta","omega","delta","gamma","sigma","theta","lambda","zeta","kappa","iota","mu","nu","xi","pi","rho","tau","phi","chi","psi"]]);
+const PLAIN_WORDS = new Set([...SATURATED_FILLER, ...["message","inbox","mail","send","receive","serve","service","resolve","support","assist","answer","reply","help","solve","ticket","agent","pilot","auto","instant","effortless","relief","customer","client","light","desk","bright","clear","calm","kind","warm","quick","fast","easy","simple","smart","bright","clear","calm","kind","warm","happy","glad","joy","cheer","smile","sunny","fresh","pure","true","real","good","best","great","super","mega","ultra","hyper","meta","omni","poly","micro","macro","nano","tech","soft","ware","data","code","byte","pixel","node","logic","vector","signal","circuit","quantum","cloud","stack","grid","loop","wave","flow","sync","base","spot","forge","path","lane","port","deck","hub","lab","labs","pro","go","up","ly","fy","ify","ster","wise","nest","haven","home","house","room","door","key","lock","shield","guard","safe","secure","trust","honest","loyal","royal","noble","grand","major","minor","alpha","beta","omega","delta","gamma","sigma","theta","lambda","zeta","kappa","iota","mu","nu","xi","pi","rho","tau","phi","chi","psi"]]);
 function saturatedFiller(clean){
   if(SATURATED_FILLER.has(clean) || COMMON_WORDS.has(clean)) return true;
   // Obvious SaaS coinages (Assisto/Supporto/Customa/Instanta class):
@@ -410,6 +410,10 @@ function saturatedFiller(clean){
   // filler in saturated namespaces — don't spend RDAP checks on them.
   if(clean.length<=10 && /(a|o)$/.test(clean)) return true;
   if(clean.length<=11 && /(mate|wise|ly)$/.test(clean)) return true;
+  // R-090 generic tech class (Autoserve/Resolvee r12, tech 0/24 avail):
+  // plain outcome-verb + plain tail, or verb + filler vowel ending.
+  if(/^(auto|resolve|support|assist|answer|reply|help|solve|instant|smart|quick|easy|clear|calm|kind|serve|service|desk|chat|inbox|ticket|agent|pilot)(serve|service|support|desk|mate|wise|ly|ify|io|ai|hub|pro|go|ee|er|or|e)$/.test(clean)) return true;
+  if(/^(auto|smart|quick|easy|instant)(serve|service|support|desk|solve|reply|answer|assist|help)/.test(clean)) return true;
   // Plain two-common-word compound (EasefulDesk, CalmSupport pattern):
   // both halves plain words = descriptive, registered, filler.
   for(let i=3;i<=clean.length-3;i++){
@@ -602,7 +606,7 @@ const GLE_NATURAL = new Set(["giggle", "wiggle", "snuggle", "juggle", "struggle"
 // R-086 semantic negative screen: names carrying death/decay/pain/
 // disease/identity connotations are hard-demoted however available or
 // on-root (StillCarrion #9 premium clothing, Painrise, Brightoma).
-const NEGATIVE_RE = /(carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|kill|gore|wound|ache|hurt|sore|pain)/;
+const NEGATIVE_RE = /(crematory|cremation|cremat|funeral|mortuary|undertaker|embalm|casket|coffin|graveyard|cemetery|burial|carrion|carcass|corpse|decay|rotten|vomit|fecal|sewage|tumor|tumour|cancer|disease|plague|morbid|gentile|death|deadly|kill|gore|wound|ache|hurt|sore|pain)/; // R-090 crematory/funeral class (Crematory in coffee top10 r12)
 function negativeSemantic(clean, words) {
   const ctx = words.join(" ");
   // R-087 semantic drip: everyday-meaning echoes that undercut the
@@ -615,6 +619,7 @@ function negativeSemantic(clean, words) {
   if (/oma$/.test(clean) && !/(aroma|diploma)$/.test(clean)) return "-oma disease suffix"; // Brightoma/melanoma class
   const m = clean.match(NEGATIVE_RE);
   if (!m) return null;
+  if (/cremat|funeral|mortuary|undertaker|embalm|casket|coffin|graveyard|cemetery|burial/.test(m[1]) && /funeral|cremation|mortuary|burial|cemetery|death care|end.of.life/.test(ctx)) return null; // genuine funeral brief
   if (m[1] === "pain" && /\bpain\b/.test(ctx) && !/painless|dental|clinic/.test(ctx)) return null; // genuine pain-relief brief
   if ((m[1] === "sore" || m[1] === "ache") && /muscle|recovery|physio/.test(ctx)) return null;
   return m[1];
@@ -888,7 +893,7 @@ export async function onRequestPost({ request, env }) {
     // batch finds available names that also fit. RDAP budget below keeps
     // calls + checks <= 49 subrequests regardless of pool size.
     const lowSupply = SATURATED_RE.test(keywords + " " + (b.description || "")) || /coffee|cafe|café|espresso|bakery|restaurant/.test((keywords + " " + (b.description || "")).toLowerCase());
-    const poolTarget = count <= 12 ? 36 : (lowSupply ? 64 : 56); // R-089 smaller pool, fewer output tokens
+    const poolTarget = count <= 12 ? 40 : (lowSupply ? 80 : 64); // R-090 supply restore: 2 calls x 40/32 names (was 64/56 pool r12, tech 0/24)
     const perCall = Math.ceil(poolTarget / calls);
     const maxTokens = perCall * 28 + 350; // R-089 reasoning headroom kept, output budget cut
     const system = "You are a world-class brand naming expert. You invent short, brandable, original business names that fit the specific business in the brief — a name that could belong to any business is a failure, however clever it sounds.";
@@ -910,7 +915,7 @@ export async function onRequestPost({ request, env }) {
       `FIT FIRST: every name must visibly map to this brief (keywords, description, audience, tone, customer feeling) — if it could suit an unrelated business, discard it. Only this industry's vocabulary; no cross-industry roots. Weight the description and its second clause heavily.`,
       `COIN FROM REAL MORPHEMES: blend/truncate/echo meaningful brief words (Spotify, Zillow pattern). Say-it-once test: pronounceable first reading, spellable after one hearing, complete finished word — no random letter soup, no chopped fragments (Clothin/Essent), no spelling stumbles (Softoothe/Fulcloth). Awkward invented suffixes are failures: -ora/-ova/-ia/-vo/-elle/-oro/-aire/-voir/-lume/-ovia/-ara/-ique and keyword+hub/ly/nest/pro/flow/wave/sync/forge builds. Endings must be real word parts or natural sounds.`,
       `AVAILABILITY WITHOUT LOSING FIT: plain dictionary compounds and obvious short coinages are registered. At least 70% distinctive: 7-11 letters, uncommon letter combination, syllable overlap, readable respelling, foreign/industry root, or unexpected attribute-mapped second element.`,
-      `SAFETY: no negative morphemes (carrion, decay, pain, ache, tumor/-oma, disease, death, gore, gentile; roster/crusty/kettle/sycophant echoes). Premium briefs: no blank/plain/mute/dull/cheap/basic. No famous-brand names, substrings or soundalikes (Kindlereply, Tendesk/Zendesk, Tassimo, Ovenly patterns).`,
+      `SAFETY: no negative morphemes (crematory/cremation, funeral, mortuary, carrion, decay, pain, ache, tumor/-oma, disease, death, gore, gentile; roster/crusty/kettle/sycophant echoes). Premium briefs: no blank/plain/mute/dull/cheap/basic. No famous-brand names, substrings or soundalikes (Kindlereply, Tendesk/Zendesk, Tassimo, Ovenly patterns).`,
       batchIndex >= 1 ? `LATER BATCH: obvious names already shown — 80% distinctive coinages, no dictionary/descriptive filler, still attribute-mapped.` : "",
       /clothing|apparel|fashion|wardrobe/.test((keywords + " " + (b.description || "")).toLowerCase()) && !/menswear|men's|for men|womenswear|women's|for women/.test((keywords + " " + (b.description || "")).toLowerCase()) ? `Clothing: gender-neutral, young-professional/timeless unless brief specifies otherwise.` : "",
       attrs.natureBrief ? "" : `No nature-template words (Ember/Cove/Dew/Lark/Meadow/Nest/Aura/Hush/Fern/Willow/Grove/Haven/Summit/Breeze/Bloom) — at most one name.`,
@@ -1032,7 +1037,8 @@ export async function onRequestPost({ request, env }) {
         + (COMMON_WORDS.has(c._clean) ? -10 : 0)
         + (c._dictTrap ? -16 : 0) // R-081 don't spend RDAP checks on dictionary filler
         + (c._negative ? -40 : 0) // R-086 no RDAP spend on semantic negatives
-        + (c._satFiller ? -25 : 0) // R-083 saturated dictionary filler: no RDAP spend
+        + (c._satFiller ? -40 : 0) // R-090 saturated generic filler: no RDAP spend (Autoserve/Resolvee class)
+        + (saturated && !c._satFiller && c._clean.length>=8 && c._clean.length<=12 && /[zqxvj]/.test(c._clean) ? 6 : 0) // R-090 distinctive coined tech earns checks
         + (batchIndex >= 1 && COMMON_WORDS.has(c._clean) ? -8 : 0)
         + (c._clean.length >= 7 && c._clean.length <= 11 ? 4 : c._clean.length <= 6 ? -4 : 0)
         + (lowSupply && c._clean.length >= 8 && c._clean.length <= 12 ? 4 : 0) // R-084 spend checks on distinctive supply
@@ -1247,8 +1253,8 @@ export async function onRequestPost({ request, env }) {
       critique: diag.critique,
       riskDemoted: candidates.filter(c => c._risk).length,
     };
-    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 72); stats.batchIndex = batchIndex; // back-compat for older frontends
-    const out = candidates.slice(0, 72) // R-089 full checked pool
+    stats.takenFiltered = stats.taken; stats.returned = Math.min(candidates.length, 84); stats.batchIndex = batchIndex; // back-compat for older frontends
+    const out = candidates.slice(0, 84) // R-090 full checked pool
       .map(c => ({ name: c.name, feedback: c.feedback, domainStatus: c._status, fit: c._fit, score: Math.round(baseScore(c) * 10) / 10, ...(c._soup || c._trunc || c._satFiller || c._bleed || c._negative ? { soup: true } : {}), ...(c._risk ? { risk: c._risk } : {}), ...(c._crit != null ? { crit: c._crit } : {}), ...(c._critFlag ? { soup: true } : {}), attrs: c._attrGroups || [], secondAttrs: c._secondAttrGroups || [] }));
     const payload = { source: "ai", provider: provider.name, model, fallback, names: out, attributes: attrs.lines, attributeMeta: (attrs.groups||[]).map(gr=>({line:gr.line,second:!!gr.second})), stats, diag };
     if (cacheKey) { try { await caches.default.put(cacheKey, new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" } })); } catch (e) {} }
